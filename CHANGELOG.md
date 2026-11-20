@@ -4,6 +4,9 @@ Hibiscus OS image releases. Entries are merge requests, one
 linked line per MR no matter how many commits it carried.
 
 ## Unreleased
+
+
+## [alpha-v2026.11.20-r31] - 2026-11-20
 - [dash: 自更新 goldens](https://gitlab.com/neosalsa/HibiscusXR/-/merge_requests/226) (!226)
 - [fix: 修复 cte-dump ctrl 目录缺失和 dumpsys 列表解析](https://gitlab.com/neosalsa/HibiscusXR/-/merge_requests/227) (!227)
 - [cte: 支持自定义 adb 路径](https://gitlab.com/neosalsa/HibiscusXR/-/merge_requests/228) (!228)
@@ -119,3 +122,4 @@ linked line per MR no matter how many commits it carried.
 [alpha-v2026.10.21-r23]: https://gitlab.com/neosalsa/HibiscusXR/-/releases/alpha-v2026.10.21-r23
 [alpha-v2026.10.24-r24]: https://gitlab.com/neosalsa/HibiscusXR/-/releases/alpha-v2026.10.24-r24
 [alpha-v2026.10.25-r28]: https://gitlab.com/neosalsa/HibiscusXR/-/releases/alpha-v2026.10.25-r28
+[alpha-v2026.11.20-r31]: https://gitlab.com/neosalsa/HibiscusXR/-/releases/alpha-v2026.11.20-r31

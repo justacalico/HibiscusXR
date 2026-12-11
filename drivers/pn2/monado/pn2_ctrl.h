@@ -13,8 +13,8 @@
 extern "C" {
 #endif
 
-// which: 0 left, 1 right. Returns NULL when the sharemem channel cannot
-// be opened - callers treat NULL as "no controller on this side".
+// which: 0 left, 1 right. The sharemem channel opens lazily in
+// update_inputs; NULL means allocation failure, not a down channel.
 struct xrt_device *
 pn2_ctrl_create(int which);
 

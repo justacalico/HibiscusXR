@@ -216,9 +216,11 @@ pn2_ctrl_get_tracked_pose(struct xrt_device *xdev,
 		rel.relation_flags = (enum xrt_space_relation_flags)(
 		    XRT_SPACE_RELATION_ORIENTATION_VALID_BIT |
 		    XRT_SPACE_RELATION_POSITION_VALID_BIT);
-		// the fused block's status word is the MCU's tracking state -
-		// sentinel poses report 0, so a live-but-untracked controller
-		// still gets a valid relation without the tracked bits
+		// VALID and TRACKED are independent in pinned Monado. A live
+		// sentinel pose can therefore be consumed as valid even with the
+		// tracked bits clear; tightening that policy waits for the T05
+		// capture matrix rather than hardcoding sentinel coordinates.
+		// The fused block's status word is the MCU's tracking state.
 		if (p->status != 0) {
 			rel.relation_flags = (enum xrt_space_relation_flags)(
 			    rel.relation_flags |

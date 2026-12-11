@@ -233,6 +233,10 @@ adb.log
 logcat.txt
 logcat-*.txt
 
+# Generated controller diagnostic test output
+drivers/pn2/diag/fixtures/*.bin
+drivers/pn2/diag/tests/build/
+
 # Local monado/eigen vendor checkouts used by the pn2 build
 system/pn2xr/
 

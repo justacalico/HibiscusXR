@@ -9,7 +9,9 @@
 // duplicated layouts. Kept C99 for that reason; it must also compile as C++
 // for the host tests.
 
+#ifndef CTRL_STATE_HOST_TEST
 #include <pthread.h>
+#endif
 #include <stddef.h>
 #include <stdint.h>
 
@@ -69,6 +71,7 @@ uint64_t ctrl_state_hash(const uint8_t buf[CTRL_SHARE_SIZE], int which);
 
 // mmap'd reader; open() maps the file, snapshot() copies it out under the
 // write flags. All no-gos return nonzero and leave the caller's buffer alone.
+#ifndef CTRL_STATE_HOST_TEST
 struct ctrl_share {
     int fd;
     volatile uint8_t *map;
@@ -79,6 +82,7 @@ struct ctrl_share {
 int ctrl_share_open(struct ctrl_share *s, const char *path);
 void ctrl_share_close(struct ctrl_share *s);
 int ctrl_share_snapshot(struct ctrl_share *s, uint8_t buf[CTRL_SHARE_SIZE]);
+#endif
 
 // Per-controller liveness.
 //
@@ -112,6 +116,7 @@ struct ctrl_live {
 // The thread writes its verdict back through p, so the owner must
 // outlive it: poll() reaps a finished thread, wait() joins whatever is
 // still out before the owning struct goes away.
+#ifndef CTRL_STATE_HOST_TEST
 struct ctrl_probe {
     volatile int state;   // 0 idle, 1 running, 2 edge seen, 3 quiet
     pthread_t thread;     // live while state is nonzero
@@ -131,6 +136,7 @@ int ctrl_probe_poll(struct ctrl_probe *p);
 // Call before freeing whatever struct the probe is embedded in - a
 // probe left running writes its verdict into dead memory.
 void ctrl_probe_wait(struct ctrl_probe *p);
+#endif
 
 // fold one frame's observation into the tracker: a moved hash or a caught
 // flag edge both mean a write landed. Returns nonzero while live.

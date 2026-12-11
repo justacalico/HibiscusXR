@@ -494,6 +494,7 @@ private:
             stbtt_FreeBitmap(bm, nullptr);
         };
         auto label = [&](int cx, int cy, const char* s, float pxh) {
+            if (!haveFont) return;
             const float sc = stbtt_ScaleForPixelHeight(&e->font.info, pxh);
             float pen = 0.0f;
             for (const char* q = s; *q; ++q) {

@@ -16,6 +16,26 @@ source edits are corrections and clarification in comments.
 - `research/notes/ctrl_sharemem_writer.md`
 - pinned Monado commit `09741cbcb45236f4f4f79790ea133cd90d68d5eb`
 
+## Input map
+
+| Driver input | Wire source | Notes |
+| --- | --- | --- |
+| Grip/aim pose | fused pose | both poses currently use the same fused pose |
+| A/X click | `keys.a` | A on right, X on left |
+| B/Y click | `keys.b` | B on right, Y on left |
+| Menu click | `keys.app` |  |
+| System click | `keys.home` |  |
+| Trigger click | `keys.trigger` | integer state treated as pressed or unpressed |
+| Trigger value | `keys.trigger` | binary-derived `0.0` or `1.0` |
+| Thumbstick vector | `keys.touch_x`, `keys.touch_y` | touchpad axes centered near 128 |
+| Thumbstick click | `keys.rocker` |  |
+| Squeeze click/value | `keys.grip_l`, `keys.grip_r` | either grip bit collapses to one squeeze input |
+| Battery | `keys.battery` | charging state is always reported false |
+
+The driver exposes no touch inputs and no haptic output. That matches the
+currently documented shared-memory wire format; it is not evidence that the
+physical controller lacks those capabilities.
+
 ## Findings
 
 ### T08a-F1: live sentinel poses are valid but untracked
@@ -31,10 +51,12 @@ Pinned Monado converts valid and tracked flags independently in
 Consequently, a live sentinel fused pose can be consumed by an application as
 a valid position even though it is not tracked.
 
-This is not fixed here. The stock writer uses sentinel-shaped poses for a
-connected but untracked controller, but the exact capture matrix is still
-missing. The correct policy must come from T05 captures rather than hardcoded
-sentinel coordinates.
+This is not fixed here. Existing writer notes record the stock sentinel shape
+as position `(-300, ±100, -300)` in wire units with `q0=-1`; the driver scale
+defaults to `0.001`, so applications can see that as a real meter-scale pose.
+The exact capture matrix is still missing, and the existing notes do not prove
+which status or timestamp values accompany every state. The correct policy
+must come from T05 captures rather than hardcoded sentinel coordinates.
 
 ### T08a-F2: advertised profile and binding profile list differ
 

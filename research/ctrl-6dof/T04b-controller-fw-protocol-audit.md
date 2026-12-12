@@ -23,18 +23,44 @@ in the public tree.
 
 ## Finch2 BLE transport
 
-The Finch2 transport uses a Nordic UART style service:
+The Finch2 transport uses service `fff0`. The host writes commands to `fff2`
+and the controller sends notifications on `fff1`. Notifications are fixed 20
+byte frames with CRC8 calculated over bytes `[0..18]`, leaving byte 19 for the
+checksum. A frame starting with `0xA8` is a command reply; the subcommand is
+byte 2.
 
-- service `fff0`
-- TX/RX characteristics in the `fff1`/`fff2` area
-- fixed 20 byte frames
-- CRC8 calculated over bytes `[0..18]`, leaving byte 19 for the checksum
-- `0xA8` command replies for the command path
+Documented reply subcommands include:
 
-Only the key-byte extraction side is documented by the available evidence.
+- `0x02` to `0x05`: four 16 byte magnetometer calibration chunks
+- `0x06`: acknowledgement
+- `0x07` to `0x09`: three gyroscope calibration chunks
+- `0x0d`: BLE MAC, reversed
+- `0x0e` and `0x0f`: serial-number chunks
+- `0x10`: factory-calibration data
+- `0x11`: temperature as `(u16be / 326.8) + 25.0`
+- `0x12` and `0x13`: version strings and stack/application versions
+- `0x14`: degrees-of-freedom state
+- `0x15` and `0x16`: temperature and gyroscope Y offset data
+- `0x17`: hardware version and product string
+- `0xf0` to `0xf3`: calibration control and multi-frame blobs
+
+Any frame not starting with `0xA8` is treated as a sensor frame by the stock
+application path. The documented key-byte extraction is:
+
+```text
+X = (b[16] << 1) | (b[15] >> 7)         9-bit touchpad X
+Y =  b[17] | ((b[18] & 1) ? 256 : 0)    9-bit touchpad Y
+b[18] bit1 -> R, bit2 -> S, bit3 -> T,
+      bit4 -> U, bit5 -> V, bits6-7 -> W
+```
+
+The semantic mapping of `R` through `W` to physical buttons is not proven by
+the available evidence. The IMU/EM payload layout in the same frame is also
+unknown.
+
 The following are not established:
 
-- IMU/EM payload layout
+- IMU/EM payload offsets, scaling, endianness, or sample semantics
 - complete `fff2` command opcode table
 - fragmentation or reassembly rules beyond the fixed 20 byte frame shape
 - Nordic-to-STM32/NDI SPI tunnel framing
@@ -42,17 +68,40 @@ The following are not established:
 
 Do not implement a guessed replacement protocol from this partial shape.
 
+## Headset EM and fusion path
+
+The controllers are not self-contained 6DoF devices. The headset-side path
+recorded in the existing evidence is:
+
+1. the headset NDI FPGA exposes samples through the Qualcomm SSC/QMI path as
+   sensor type `ndi_fpga`,
+2. `libNDIExec` consumes the EM samples,
+3. `lib6DofFusion` combines EM pose, controller IMU data, and head pose,
+4. `libCVController` writes the resulting fixed and fused poses into
+   `CtrlShareMem`.
+
+Prior device notes report that the EM reader expects `/dev/spidev2.0` and a
+GPIO sysfs node that are absent in the kernel/device-tree state being
+investigated. Raw controller IMU traffic was still observed on another SPI
+node, but the EM/fusion threads did not run. That evidence explains sentinel
+pose publication; it does not prove that adding the missing nodes alone is
+sufficient, because FPGA firmware, coil calibration, and the rest of the EM
+chain may still be absent.
+
 ## Firmware update path
 
-The Nordic OAD flow and its version gates are documented in the decompiled
-application evidence. STM32 and NDI updates are proxied through the Nordic
-side using its SPI tunnel. That means a controller firmware update is not a
-single homogeneous image flash; each target has its own version and delivery
-constraints.
+Nordic firmware uses the TI OAD-style service `f000ffc0`, identify
+characteristic `f000ffc1`, and block characteristic `f000ffc2`. The host
+writes a 16 byte image header first, then writes 18 byte packets containing a
+little-endian block number and 16 payload bytes. Application and stack images
+have separate magic values and version gates.
 
-The exact image format, rollback behavior, and failure recovery of the STM32
-and NDI payloads remain blocked on firmware images or captures that are not
-in this repository.
+STM32 and NDI updates are proxied through the Nordic side using its SPI
+tunnel. That means a controller firmware update is not a single homogeneous
+image flash; each target has its own version and delivery constraints. The
+exact SPI tunnel framing, image formats, rollback behavior, and failure
+recovery of the STM32 and NDI payloads remain blocked on firmware images or
+captures that are not in this repository.
 
 ## FPGA image writer
 

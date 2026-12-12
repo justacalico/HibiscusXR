@@ -65,8 +65,8 @@ pn2_ctrl_diag [--path PATH | --file CAPTURE] [--slot left|right|both]
 ```
 
 - `--path PATH`: live share file, default `/sdcard/CtrlShareMem`.
-- `--file CAPTURE`: captured 1024 byte file. Short or unreadable captures are
-  usage/IO failures.
+- `--file CAPTURE`: captured 1024 byte file. Short, oversized, or unreadable
+  captures are usage/IO failures.
 - `--slot`: select `left`, `right`, or `both`. Numeric `0` and `1` are also
   accepted. Default is `both`.
 - `--json`: emit schema `pn2-ctrl-diag/1`. In observe mode this is newline
@@ -74,7 +74,8 @@ pn2_ctrl_diag [--path PATH | --file CAPTURE] [--slot left|right|both]
 - `--observe`: keep sampling until interrupted. Exit status is only defined
   for the single-shot mode.
 - `--probe`: spin briefly for write-flag edges with the same probe primitive
-  used by the driver. On a static capture the expected result is quiet.
+  used by the driver. This is only valid for a live file and is rejected with
+  `--file`.
 - `--raw`: include the selected 512 byte block as hex.
 
 Capture a snapshot for offline analysis without writing through the tool:
@@ -91,7 +92,7 @@ adb shell cat /sdcard/CtrlShareMem > ctrlshare.bin
 | 0 | Every selected slot with data has complete pose/key flags, and at least one selected slot has data. |
 | 2 | No selected slot carries controller data. |
 | 3 | At least one selected slot is mid-write, has an invalid flag, or has data without complete flags. |
-| 1 | Bad arguments, unreadable file, short capture, or snapshot failure. |
+| 1 | Bad arguments, unreadable file, wrong-size capture, or snapshot failure. |
 
 A complete left controller next to an empty right slot is not an error in
 `both` mode. The empty slot is reported as `no-data`; the live slot decides

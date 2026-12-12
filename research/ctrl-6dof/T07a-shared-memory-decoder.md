@@ -61,7 +61,7 @@ Single-shot exit codes:
 | 0 | Complete data in at least one selected slot, with no selected data slot incomplete. |
 | 2 | No selected slot carries controller data. |
 | 3 | Mid-write, invalid flags, or data without complete flags. |
-| 1 | Bad arguments, unreadable input, short capture, or snapshot failure. |
+| 1 | Bad arguments, unreadable input, wrong-size capture, or snapshot failure. |
 
 A complete controller beside an empty slot is not treated as incomplete. An
 empty slot reports `no-data`; a partially written or malformed data slot
@@ -127,8 +127,9 @@ whether a pose is a sentinel. Sentinel classification deliberately waits for
 the T05 capture matrix because the stock writer can publish a stable sentinel
 pose while the controller is connected but untracked.
 
-`--probe` is meaningful as a writer-liveness check on a live share file. On a
-static capture it is expected to report quiet.
+`--probe` is meaningful as a writer-liveness check on a live share file. It
+is rejected for static captures because a quiet result there proves nothing
+about the writer.
 
 ## Runtime risk
 

@@ -51,6 +51,9 @@ captures/
     monado/
       xrtest.txt
       interaction-profiles.txt
+    stock/
+      README.txt
+      SHA256SUMS
 ```
 
 Binary captures are small enough to inspect, but do not commit captures that
@@ -68,6 +71,32 @@ adb shell getprop persist.hibiscus.version 2>/dev/null
 ```
 
 Store the output in `manifest.txt` and `props.txt`.
+
+## Stock library evidence
+
+Before testing a patched image, record the untouched CVService library bytes
+needed by the T04a audit. Keep proprietary binaries outside the public
+repository; only hashes and small byte excerpts belong in evidence notes.
+
+```sh
+adb shell ls -l /system/priv-app/CVService/lib/arm/
+adb pull /system/priv-app/CVService/lib/arm/libCVController.so stock/
+adb pull /system/priv-app/CVService/lib/arm/libPvr_UnitySDKCV.so stock/
+sha256sum stock/libCVController.so stock/libPvr_UnitySDKCV.so \
+  > stock/SHA256SUMS
+```
+
+Capture the regions around the corrected instruction and both sides of the
+unresolved `0x92a69`/`0x92aa9` offset disagreement:
+
+```sh
+adb shell 'od -A x -t x1 -j 258544 -N 32 /system/priv-app/CVService/lib/arm/libCVController.so'
+adb shell 'od -A x -t x1 -j 600720 -N 96 /system/priv-app/CVService/lib/arm/libCVController.so'
+```
+
+Do not change the active patch offset from these bytes alone. Resolve the
+`shouldread_rx` reference with a disassembler or other stock-binary evidence
+first.
 
 ## Read-only sharemem captures
 
@@ -118,6 +147,21 @@ For every capture record:
 - whether the settings UI still showed it connected
 - whether an OpenXR app was running
 - logcat lines around connect, disconnect, or service restart
+
+## Writer liveness check
+
+Before restarting anything, run the on-device diagnostic against the live
+file:
+
+```sh
+adb shell /data/local/tmp/pn2_ctrl_diag \
+  --path /sdcard/CtrlShareMem --probe --json
+```
+
+An edge means the writer touched the file during the probe window. A quiet
+result means no write edge was caught; repeat it after several seconds before
+treating the writer as dead because scheduling can delay a probe. Record the
+output in `diag/` and the interpretation in `events/connect.txt`.
 
 ## Writer-start experiment
 

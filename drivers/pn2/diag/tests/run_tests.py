@@ -135,8 +135,12 @@ def main():
 
     short = BUILD / "short.bin"
     short.write_bytes(b"\0" * 100)
-    result = cli("--file", str(short))
-    check(result.returncode == 1, "short capture status")
+    long = BUILD / "long.bin"
+    long.write_bytes(b"\0" * 1025)
+    short_result = cli("--file", str(short))
+    long_result = cli("--file", str(long))
+    check(short_result.returncode == 1 and long_result.returncode == 1,
+          "invalid capture size status")
 
     result = cli("--file", str(complete), "--slot", "middle")
     conflict = cli("--file", str(complete), "--path", "/tmp/ctrlshare")
@@ -150,11 +154,7 @@ def main():
           "slot and raw json", result.stderr)
 
     result = cli("--file", str(complete), "--json", "--probe")
-    payload = json.loads(result.stdout) if result.stdout else {}
-    probe = payload.get("probe", {})
-    check(result.returncode == 0 and probe.get("requested") is True and
-          probe.get("edge") is False,
-          "quiet probe json", result.stderr)
+    check(result.returncode == 1, "static probe rejection", result.stderr)
 
     proc = subprocess.Popen([str(diag), "--file", str(complete), "--json", "--observe"],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)

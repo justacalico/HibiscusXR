@@ -90,7 +90,7 @@ static int parse_args(int argc, char **argv, struct diag_options *opt) {
             return -1;
         }
     }
-    if (opt->file && opt->path_set) return -1;
+    if (opt->file && (opt->path_set || opt->probe)) return -1;
     return 0;
 }
 
@@ -123,10 +123,28 @@ static int read_capture(const char *path, uint8_t buf[CTRL_SHARE_SIZE]) {
         }
         got += (size_t)r;
     }
+    if (got == CTRL_SHARE_SIZE) {
+        uint8_t extra;
+        ssize_t r;
+        do {
+            r = read(fd, &extra, 1);
+        } while (r < 0 && errno == EINTR);
+        if (r < 0) {
+            fprintf(stderr, "read %s: %s\n", path, strerror(errno));
+            close(fd);
+            return -1;
+        }
+        if (r != 0) got++;
+    }
     close(fd);
     if (got != CTRL_SHARE_SIZE) {
-        fprintf(stderr, "%s: expected %u bytes, got %zu\n", path,
-                (unsigned)CTRL_SHARE_SIZE, got);
+        if (got > CTRL_SHARE_SIZE) {
+            fprintf(stderr, "%s: larger than %u bytes\n", path,
+                    (unsigned)CTRL_SHARE_SIZE);
+        } else {
+            fprintf(stderr, "%s: expected %u bytes, got %zu\n", path,
+                    (unsigned)CTRL_SHARE_SIZE, got);
+        }
         return -1;
     }
     return 0;

@@ -1,13 +1,18 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "ctrl_state.h"
 
-#include <fcntl.h>
-#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifndef CTRL_STATE_HOST_TEST
+#include <fcntl.h>
+#include <pthread.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#endif
 
 static int32_t be_i32(const uint8_t *p) {
     return (int32_t)((uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 |
@@ -27,11 +32,13 @@ static float be_f32(const uint8_t *p) {
     return f;
 }
 
+#ifndef CTRL_STATE_HOST_TEST
 static uint64_t mono_ns(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
+#endif
 
 static void pose_at(const uint8_t *p, struct ctrl_pose *out) {
     out->x = be_f32(p + 0);
@@ -84,6 +91,7 @@ uint64_t ctrl_state_hash(const uint8_t buf[CTRL_SHARE_SIZE], int which) {
     return h;
 }
 
+#ifndef CTRL_STATE_HOST_TEST
 int ctrl_share_open(struct ctrl_share *s, const char *path) {
     memset(s, 0, sizeof(*s));
     s->fd = -1;
@@ -130,6 +138,8 @@ int ctrl_share_snapshot(struct ctrl_share *s, uint8_t buf[CTRL_SHARE_SIZE]) {
     return 0;
 }
 
+#endif
+
 int ctrl_live_feed(struct ctrl_live *l, uint64_t hash, int wire_edge,
                    uint64_t now_ns) {
     if (hash != l->hash) {
@@ -146,6 +156,7 @@ int ctrl_live_feed(struct ctrl_live *l, uint64_t hash, int wire_edge,
     return l->change_ns != 0 && now_ns - l->change_ns < CTRL_LIVE_NS;
 }
 
+#ifndef CTRL_STATE_HOST_TEST
 struct probe_task {
     struct ctrl_probe *p;
     int which;           // CTRL_LEFT/CTRL_RIGHT, -1 = all four flags
@@ -235,6 +246,8 @@ int ctrl_probe_poll(struct ctrl_probe *p) {
 void ctrl_probe_wait(struct ctrl_probe *p) {
     if (__atomic_load_n(&p->state, __ATOMIC_ACQUIRE) != 0) probe_join(p);
 }
+
+#endif
 
 int ctrl_block_has_data(const uint8_t buf[CTRL_SHARE_SIZE], int which) {
     const uint8_t *p = buf + which * 512;

@@ -52,8 +52,8 @@ pn2_ctrl_for(int index)
 	if (index < 0 || index > 1) {
 		return NULL;
 	}
-	// NULL from create means the sharemem channel for that side is down;
-	// the kit prober stops at the first NULL, so index 1 is still reached
+	// create does not probe sharemem; NULL means allocation failure. The
+	// kit prober stops at the first NULL, so index 1 is still reached
 	return pn2_ctrl_create(index);
 }
 

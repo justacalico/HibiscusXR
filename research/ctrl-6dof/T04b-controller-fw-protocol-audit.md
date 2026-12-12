@@ -12,7 +12,7 @@ device-tree changes, or a replacement wire protocol.
 The CV2 controller evidence describes three separate processing units in each
 controller:
 
-1. Nordic BK3431Q, responsible for BLE transport and firmware update access.
+1. Beken BK3431Q, responsible for BLE transport and firmware update access.
 2. STM32, responsible for local sensor reading and sensor fusion work.
 3. NDI electromagnetic tracking module, responsible for the EM side of the
    6DoF pipeline.
@@ -63,7 +63,7 @@ The following are not established:
 - IMU/EM payload offsets, scaling, endianness, or sample semantics
 - complete `fff2` command opcode table
 - fragmentation or reassembly rules beyond the fixed 20 byte frame shape
-- Nordic-to-STM32/NDI SPI tunnel framing
+- BK3431Q-to-STM32/NDI SPI tunnel framing
 - flow control and retransmit behavior
 
 Do not implement a guessed replacement protocol from this partial shape.
@@ -90,15 +90,15 @@ chain may still be absent.
 
 ## Firmware update path
 
-Nordic firmware uses the TI OAD-style service `f000ffc0`, identify
+BK3431Q firmware uses the TI OAD-style service `f000ffc0`, identify
 characteristic `f000ffc1`, and block characteristic `f000ffc2`. The host
 writes a 16 byte image header first, then writes 18 byte packets containing a
 little-endian block number and 16 payload bytes. Application and stack images
 have separate magic values and version gates.
 
-STM32 and NDI updates are proxied through the Nordic side using its SPI
-tunnel. That means a controller firmware update is not a single homogeneous
-image flash; each target has its own version and delivery constraints. The
+STM32 and NDI updates are proxied through the BK3431Q using its SPI tunnel.
+That means a controller firmware update is not a single homogeneous image
+flash; each target has its own version and delivery constraints. The
 exact SPI tunnel framing, image formats, rollback behavior, and failure
 recovery of the STM32 and NDI payloads remain blocked on firmware images or
 captures that are not in this repository.
@@ -149,7 +149,7 @@ frame and command table therefore remain blocked on at least one of:
    the frame parser,
 2. a BLE capture of controller traffic during key, IMU, connect, disconnect,
    and update events,
-3. an SPI capture between the Nordic, STM32, and NDI components,
+3. an SPI capture between the BK3431Q, STM32, and NDI components,
 4. manufacturer documentation.
 
 ## Verification status

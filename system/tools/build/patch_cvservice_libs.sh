@@ -21,8 +21,12 @@
 #   0x3ee54  blx r3 -> nop            RX provider call in emSpiSensorThreadMain;
 #                                     unreachable once 0x3ee36 is applied,
 #                                     nop'd anyway for the unpatched case
-#   0x3f200  ldrb.w -> mov.w r8,#1    skip spawning emSLPIThreadMain, which
-#                                     calls g_setEnable unguarded
+#   0x3f200  ldrb.w r8,[r7] -> mov.w r8,#1   skip spawning emSLPIThreadMain,
+#                                     which calls g_setEnable unguarded.
+#                                     Thumb-2 little-endian encoding of
+#                                     mov.w r8,#1 is 4f f0 01 08; the old
+#                                     f0 4f 08 01 decoded as
+#                                     ldr r7,[pc,#0x3c0]; lsls r0,r1,#4.
 #   0x3f856  blx r3 -> nop            ~SpiSensor g_EPsetEnable(0)
 #   0x3f860  blx r3 -> nop            ~SpiSensor g_IMUsetEnable(0)
 #   0x92a69  01 -> 00                 shouldread_rx init byte, belt and

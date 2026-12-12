@@ -26,7 +26,7 @@ Record the date or commit beside any state change that affects hardware work.
 | T07b runtime liveness validation | NOT STARTED | unassigned | none | verify driver connect and loss transitions on hardware |
 | T08a PN2 Monado audit | STATIC AUDIT | unassigned | `T08a-pn2-monado-audit.md` | complete T05 before changing pose flags |
 | T08b pose-validity policy fix | BLOCKED | unassigned | T08a-F1 | implement only after T05 evidence |
-| T09 OpenXR input end-to-end test | NOT STARTED | unassigned | `system/hsvr/app-xrtest/` | build and run binding/action tests on device |
+| T09 OpenXR input end-to-end test | NOT STARTED | unassigned | legacy `system/hsvr/app-xrtest/` | build or port binding/action tests for the Linux runtime |
 | T10a pinned Monado audit | STATIC AUDIT | unassigned | `T10a-pinned-monado-openxr-audit.md` | run runtime checklist |
 | T10b runtime binding validation | NOT STARTED | unassigned | T10a checklist | verify extension, profile, and per-action binding results |
 | T11 image regression | NOT STARTED | unassigned | none | flash staged image, boot, pair, input, pose, battery, reboot |

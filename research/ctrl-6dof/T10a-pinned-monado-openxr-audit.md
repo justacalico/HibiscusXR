@@ -3,13 +3,13 @@
 ## Scope
 
 Static audit of the OpenXR interaction-profile and binding path in the Monado
-commit pinned by `system/hsvr/monado/build.sh`. Documentation only. No
-generated Monado source, binding JSON, driver input name, or runtime code is
-changed.
+commit pinned by both `system/linux/xr/build-runtime.sh` and the legacy
+`system/hsvr/monado/build.sh`. Documentation only. No generated Monado
+source, binding JSON, driver input name, or runtime code is changed.
 
 ## Pin and feature state
 
-`system/hsvr/monado/build.sh` pins:
+Both runtime build scripts pin:
 
 ```text
 09741cbcb45236f4f4f79790ea133cd90d68d5eb
@@ -21,8 +21,8 @@ At that commit:
 option(XRT_FEATURE_OPENXR_INTERACTION_BYTEDANCE "Enable XR_BD_controller_interaction" ON)
 ```
 
-The local build script does not override that option. The generated extension
-support table maps `XR_BD_controller_interaction` to
+Neither build script overrides that option. The generated extension support
+table maps `XR_BD_controller_interaction` to
 `XRT_FEATURE_OPENXR_INTERACTION_BYTEDANCE`.
 
 ## Pico Neo 3 profile evidence
@@ -111,7 +111,7 @@ T08a-F1 and gated on T05 captures.
 
 ## Runtime checklist
 
-When hardware and an Android NDK build are available, verify:
+When hardware and a runtime build are available, verify:
 
 1. `xrEnumerateInstanceExtensionProperties` exposes
    `XR_BD_controller_interaction`, or the runtime negotiates OpenXR 1.1
@@ -126,9 +126,10 @@ When hardware and an Android NDK build are available, verify:
 6. The simple-controller fallback still binds for applications that only
    suggest the Khronos simple profile.
 
-`system/hsvr/app-xrtest/native/setup.c` already suggests both the Pico Neo 3
-profile and the simple-controller fallback, making it the natural first
-runtime test once the Android build is available.
+The legacy `system/hsvr/app-xrtest/native/setup.c` already suggests both the
+Pico Neo 3 profile and the simple-controller fallback. A Linux runtime test
+should keep the same two-profile coverage instead of treating that Android
+app as the target architecture.
 
 ## Verification status
 
@@ -136,7 +137,7 @@ runtime test once the Android build is available.
 - `bindings.json` review: performed.
 - Extension option review: performed.
 - Binding-selection path review: performed.
-- Android NDK Monado build: not run.
+- Linux or Android Monado build: not run.
 - OpenXR runtime action test: not run.
 - Hardware: not run.
 

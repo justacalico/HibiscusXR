@@ -4,6 +4,11 @@ This directory coordinates the controller 6DoF investigation. It collects
 static audits, host-testable decoder diagnostics, hardware handoff steps, and
 rollback notes in one place.
 
+The stock CVService path documented here is part of the legacy Android
+reference implementation. Treat it as hardware and protocol evidence. New
+runtime integration belongs in `system/linux/`; this pack does not make the
+deprecated Android tree the target architecture.
+
 ## Current conclusions
 
 1. The CVService patch script had a real Thumb-2 encoding bug at `0x3f200`.

@@ -133,15 +133,24 @@ This build was not run as part of the host-only verification.
 
 ## Monado runtime build
 
-The full runtime build is documented in `system/hsvr/README.md` and driven
-by:
+The current Linux runtime build is:
+
+```sh
+system/linux/xr/build-runtime.sh
+```
+
+It builds the pinned Monado runtime with the generic `hsvc` driver. It does
+not compile the legacy PN2 CtrlShareMem driver or this diagnostic directory.
+
+The deprecated Android reference build remains documented in
+`system/hsvr/README.md` and is driven by:
 
 ```sh
 system/hsvr/monado/build.sh
 ```
 
-It requires the Android NDK, CMake, Ninja, and Eigen. It was not run for this
-documentation and diagnostic change set.
+That path requires the Android NDK, CMake, Ninja, and Eigen. Neither runtime
+build was run for this documentation and diagnostic change set.
 
 ## Hardware validation
 

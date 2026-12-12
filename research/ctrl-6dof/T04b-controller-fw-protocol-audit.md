@@ -13,7 +13,7 @@ The CV2 controller evidence describes three separate processing units in each
 controller:
 
 1. Beken BK3431Q, responsible for BLE transport and firmware update access.
-2. STM32, responsible for local sensor reading and sensor fusion work.
+2. STM32, responsible for local sensor reading and controller-side processing.
 3. NDI electromagnetic tracking module, responsible for the EM side of the
    6DoF pipeline.
 

@@ -144,6 +144,5 @@ Revert the following together:
 
 - the `CTRL_STATE_HOST_TEST` guards in `ctrl_state.c` and `ctrl_state.h`
 - `drivers/pn2/diag/`
-- the diagnostic entries in `.gitignore`
 
 No staged image, binary blob, or device file needs a separate rollback.

@@ -35,7 +35,6 @@ Source rollback covers:
 applications/vrhome/src/input/ctrl_state.c
 applications/vrhome/src/input/ctrl_state.h
 drivers/pn2/diag/
-.gitignore diagnostic entries
 ```
 
 Removing `CTRL_STATE_HOST_TEST` support restores the previous single build

@@ -24,8 +24,6 @@ PATCHES = [
     ("libCVController.so", 260192, "98 47", "00 bf", "code"),
     ("libCVController.so", 600745, "01", "00", "data"),
     ("libPvr_UnitySDKCV.so", 309822, "ff f7 d7 f8", "00 bf 00 bf", "code"),
-    ("libCVController.so", 253130, "e3 58", "00 23", "code"),
-    ("libCVController.so", 253132, "1b 78", "00 23", "code"),
 ]
 
 

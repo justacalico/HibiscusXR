@@ -5,6 +5,7 @@ linked line per MR no matter how many commits it carried.
 
 ## Unreleased
 - [Controller 6DoF audit and diagnostics](https://gitlab.com/neosalsa/HibiscusXR/-/merge_requests/269) (!269)
+- [恢复控制器配对线程](https://gitlab.com/neosalsa/HibiscusXR/-/merge_requests/276) (!276)
 
 ## [alpha-v2026.11.20-r31] - 2026-11-20
 - [dash: 自更新 goldens](https://gitlab.com/neosalsa/HibiscusXR/-/merge_requests/226) (!226)

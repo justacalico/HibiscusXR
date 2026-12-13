@@ -58,8 +58,17 @@ Two comments were also stale:
 | `libCVController.so` | `0x3f860` | `98 47` | `blx r3` | `00 bf` | `nop` |
 | `libCVController.so` | `0x92aa9` in use, `0x92a69` in the old comment | `01` | data byte | `00` | data byte |
 | `libPvr_UnitySDKCV.so` | `0x4ba3e` | `ff f7 d7 f8` | service config call | `00 bf 00 bf` | `nop; nop` |
-| `libCVController.so` | `0x3dcca` | `e3 58` | `ldr r3, [r4, r3]` | `00 23` | `movs r3, #0` |
-| `libCVController.so` | `0x3dccc` | `1b 78` | `ldrb r3, [r3]` | `00 23` | `movs r3, #0` |
+
+## Removed run-flag patches
+
+The former `0x3dcca` and `0x3dccc` edits forced the `emSpiSensorThreadMain`
+run flag to zero. The thread checks that flag at the top of its main loop and
+branches directly to its epilogue when it is zero, so the patched library
+never entered the loop that handles controller radio traffic, pairing,
+connect state, EEPROM access, and NDI setup. The old justification that `r4`
+was zeroed is also inconsistent with the function prologue, which initializes
+`r4` as the PIC/GOT base before the read. Those two edits are removed rather
+than preserved as inert audit rows.
 
 ## Unresolved offset disagreement
 
@@ -88,7 +97,7 @@ Expected tail:
 ```text
 0x3f200 rejected encoding: ldr r7, [pc, #0x3c0]; lsls r0, r1, #4
 0x3f200 corrected encoding: mov.w r8, #1
-OK 13 patch entries audited
+OK 11 patch entries audited
 ```
 
 The script also compares its audited offset/byte table against

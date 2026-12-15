@@ -15,6 +15,13 @@
 #   0x3d1f0  blx r3 -> nop            enableRX calls provider obj fn0, null
 #                                     without pvrservice; SIGSEGV on every
 #                                     ACTION_ENABLE_RX broadcast
+#   0x3dcca  ldr r3,[r4,r3] -> movs r3,#0  emSpiSensorThreadMain run-flag
+#                                     read; r4 (GOT) is 0 at this site on
+#                                     this stack, causing SIGSEGV at
+#                                     0xfffffd20. Zeroing the flag skips
+#                                     the thread's main loop. Present in
+#                                     R13 baseline; removed in !276.
+#   0x3dccc  ldrb r3,[r3] -> movs r3,#0   run-flag second read, same crash.
 #   0x3ee36  ldrb r7,[r3] -> movs r7,#0   per-packet sensor read always
 #                                     takes the built-in access_eeprom path;
 #                                     the g_EP* provider pointers stay null
@@ -72,6 +79,8 @@ patch libPvr_UnitySDKCV.so 493526 "03 46" "02 23"
 patch libPvr_UnitySDKCV.so 493974 "ff f7 0b ff" "00 20 00 bf"
 patch libCVController.so 243712 "98 47" "00 bf"
 patch libCVController.so 250352 "98 47" "00 bf"
+patch libCVController.so 253130 "e3 58" "00 23"
+patch libCVController.so 253132 "1b 78" "00 23"
 patch libCVController.so 257590 "1f 78" "00 27"
 patch libCVController.so 257620 "98 47" "00 bf"
 patch libCVController.so 258560 "97 f8 00 80" "4f f0 01 08"

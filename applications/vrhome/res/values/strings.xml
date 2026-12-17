@@ -147,6 +147,14 @@
     <string name="set_v_ime_active">In use</string>
     <string name="set_v_batt_fmt">Battery %d/5</string>
     <string name="set_v_ctrl_chg">Charging</string>
+    <string name="set_v_ctrl_binding">Binding controller link…</string>
+    <string name="set_v_ctrl_ready">Controller link ready</string>
+    <string name="set_v_scan_wait">Scan requested…</string>
+    <string name="set_v_ctrl_detected">Found, connecting…</string>
+    <string name="set_v_ctrl_input">Input active</string>
+    <string name="set_v_ctrl_failed">Controller link error</string>
+    <string name="set_v_scan_cancelled">Scan cancelled</string>
+    <string name="set_v_scan_timeout">Scan timed out</string>
     <string name="set_v_space">space</string>
     <string name="lib_all">All apps</string>
     <string name="lib_new_group">New group</string>

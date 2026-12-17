@@ -256,6 +256,48 @@ float setScanPillL() {
     return paneR() - kSetPillMR - kSetPillHW1 * 2.0f;
 }
 
+int setCtrlHeaderStr(const SetSnap& snap) {
+    if (snap.flags & SFL_CTRL_FAILED) return UISET_CTRL_FAILED;
+    // "binding" covers both the unbound binder and the bound service
+    // whose callback/SPI worker has not come up yet
+    if (!(snap.flags & SFL_CTRL_BOUND) ||
+        !(snap.flags & SFL_CTRL_READY)) return UISET_CTRL_BINDING;
+    if (snap.flags & SFL_CTRL_TIMEOUT) return UISET_SCAN_TIMEOUT;
+    if (snap.flags & SFL_CTRL_CANCELLED) return UISET_SCAN_CANCELLED;
+    if (snap.flags & SFL_CTRL_ACTIVE) return UISET_SCAN_CTRL;
+    if (snap.flags & SFL_CTRL_SCAN) return UISET_SCAN_WAIT;
+    return UISET_CTRL_READY;
+}
+
+int setCtrlSlotStr(const SetSnap& snap, int slot) {
+    if (slot < 0 || slot > 1) return UISET_DISCONNECTED;
+    const SetCtrl& c = snap.ctrl[slot];
+    if (snap.flags & SFL_CTRL_FAILED) return UISET_CTRL_FAILED;
+    if (!(snap.flags & SFL_CTRL_BOUND) ||
+        !(snap.flags & SFL_CTRL_READY)) return UISET_CTRL_BINDING;
+    switch (c.phase) {
+    case SCP_BINDING:
+    case SCP_STARTING:  return UISET_CTRL_BINDING;
+    case SCP_SCAN_REQ:  return UISET_SCAN_WAIT;
+    case SCP_SCANNING:  return UISET_SCAN_CTRL;
+    case SCP_DETECTED:  return UISET_CTRL_DETECTED;
+    case SCP_CONNECTED: return UISET_CONNECTED;
+    case SCP_INPUT:     return UISET_CTRL_INPUT;
+    case SCP_FAILED:    return UISET_CTRL_FAILED;
+    case SCP_CANCELLED: return UISET_SCAN_CANCELLED;
+    case SCP_TIMEOUT:   return UISET_SCAN_TIMEOUT;
+    default:
+        // idle or an older snapshot that only carried raw state; let
+        // the scan flags still name an open window, else read the link
+        if (c.state == 1) return UISET_CONNECTED;
+        if (snap.flags & SFL_CTRL_TIMEOUT) return UISET_SCAN_TIMEOUT;
+        if (snap.flags & SFL_CTRL_CANCELLED) return UISET_SCAN_CANCELLED;
+        if (snap.flags & SFL_CTRL_ACTIVE) return UISET_SCAN_CTRL;
+        if (snap.flags & SFL_CTRL_SCAN) return UISET_SCAN_WAIT;
+        return UISET_DISCONNECTED;
+    }
+}
+
 void setBrandGroup(float rowCx, float minL, float textW, float* iconX,
                    float* textX, float* ty, float* dy) {
     const float w = kSetBrandIconS * 2.0f + kSetBrandGap + textW;
@@ -579,10 +621,9 @@ static int rowZone(const SetOverlay& ov, int i, float u, float v,
         return SZONE_ROW;
     }
     case RK_SCANHDR:
-        // ctrl's card is the scan button itself; wifi/bt/env/ime carry a
-        // refresh pill on the right edge (ime's is inert - the platform
-        // list needs no scan)
-        if (r.id == SEC_CTRL) return SZONE_ROW;
+        // every scan card carries a pill on the right edge (ime's is inert
+        // - the platform list needs no scan). The controller card's pill
+        // starts or cancels the link scan; the row body does the same.
         if (x > setScanPillL()) return SZONE_SCAN;
         return SZONE_ROW;
     case RK_ENV:

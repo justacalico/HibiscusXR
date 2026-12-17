@@ -212,7 +212,10 @@ public:
         ctrlCls = (jclass)env->NewGlobalRef(loadAppClass(env, ctx,
             "gitlab.neosalsa.hud.SettingsState$CtrlSlot"));
         fCtrlState = env->GetFieldID(ctrlCls, "state", "I");
+        fCtrlPhase = env->GetFieldID(ctrlCls, "phase", "I");
+        fCtrlErr = env->GetFieldID(ctrlCls, "err", "I");
         fCtrlBatt = env->GetFieldID(ctrlCls, "batt", "I");
+        fCtrlInput = env->GetFieldID(ctrlCls, "input", "Z");
         fCtrlChg = env->GetFieldID(ctrlCls, "chg", "Z");
         fCtrlMac = env->GetFieldID(ctrlCls, "mac", "Ljava/lang/String;");
         fCtrlSn = env->GetFieldID(ctrlCls, "serial", "Ljava/lang/String;");
@@ -681,9 +684,13 @@ public:
             for (int i = 0; i < n && i < 2; ++i) {
                 jobject o = e->GetObjectArrayElement(ca, i);
                 out->ctrl[i].state = e->GetIntField(o, fCtrlState);
+                out->ctrl[i].phase = e->GetIntField(o, fCtrlPhase);
+                out->ctrl[i].err = e->GetIntField(o, fCtrlErr);
                 out->ctrl[i].batt = e->GetIntField(o, fCtrlBatt);
                 out->ctrl[i].chg =
                     e->GetBooleanField(o, fCtrlChg) == JNI_TRUE;
+                out->ctrl[i].input =
+                    e->GetBooleanField(o, fCtrlInput) == JNI_TRUE;
                 out->ctrl[i].mac =
                     jstr(e,(jstring)e->GetObjectField(o, fCtrlMac));
                 out->ctrl[i].serial =
@@ -859,7 +866,8 @@ private:
         fWifiSsid, fWifiSec, fWifiLevel, fWifiConn, fWifiSaved,
         fBtName, fBtAddr, fBtBonded, fBtConn,
         fImeId, fImeLabel, fImeActive, fEnvId, fEnvName, fEnvSt,
-        fCtrlState, fCtrlBatt, fCtrlChg, fCtrlMac, fCtrlSn,
+        fCtrlState, fCtrlPhase, fCtrlErr, fCtrlBatt, fCtrlChg, fCtrlInput,
+        fCtrlMac, fCtrlSn,
         fXpId, fXpName, fXpDesc, fXpOn;
 };
 

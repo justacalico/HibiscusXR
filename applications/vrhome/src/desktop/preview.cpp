@@ -32,6 +32,15 @@
 
 class PreviewBackend : public DashBackend {
 public:
+    PreviewBackend() {
+        setCtrl[0].state = 1;
+        setCtrl[0].phase = SCP_CONNECTED;
+        setCtrl[0].batt = 4;
+        setCtrl[0].mac = "AA:BB:CC:DD:EE:01";
+        setCtrl[0].serial = "PREVIEW-L";
+        setCtrl[1].phase = SCP_IDLE;
+    }
+
     bool externalPanelTextures() override { return false; }
 
     int createPanel(Panel* p, unsigned tex, int /*w*/, int /*h*/,
@@ -145,7 +154,8 @@ public:
         out->toggles = t;
         out->flags = (setWifiScan ? SFL_WIFI_SCAN : 0) |
                      (setBtScan ? SFL_BT_SCAN : 0) |
-                     (setCtrlScan ? SFL_CTRL_SCAN : 0);
+                     SFL_CTRL_BOUND | SFL_CTRL_READY |
+                     (setCtrlScan ? (SFL_CTRL_SCAN | SFL_CTRL_ACTIVE) : 0);
         out->sld[SL_VOL] = setVol;
         out->sld[SL_BRI] = setBri;
         out->sld[SL_IPD] = setIpd;
@@ -201,12 +211,20 @@ public:
     }
     void settingsAction(int id) override {
         if (id == ACT_CTRL_UNBIND) {
-            setCtrl[0].state = setCtrl[1].state = 0;
-            setCtrl[0].mac = setCtrl[1].mac = "";
+            setCtrlScan = false;
+            for (SetCtrl& c : setCtrl) {
+                c.state = 0; c.phase = SCP_IDLE; c.err = 0;
+                c.batt = -1; c.chg = false; c.input = false;
+                c.mac = ""; c.serial = "";
+            }
         }
         ++setVer;
     }
     void settingsScan(int sec) override {
+        if (sec == SEC_CTRL) {
+            settingsToggleScan();
+            return;
+        }
         if (sec == SEC_WIFI && setWifiOn) {
             setWifiScan = true;
             setWifi.clear();
@@ -232,8 +250,19 @@ public:
     }
     void settingsToggleScan() override {
         setCtrlScan = !setCtrlScan;
-        setCtrl[0].state = setCtrlScan ? 2 : (setCtrl[0].mac.empty() ? 0 : 1);
-        setCtrl[1].state = setCtrlScan ? 2 : (setCtrl[1].mac.empty() ? 0 : 1);
+        for (SetCtrl& c : setCtrl) {
+            if (setCtrlScan) {
+                c.state = 2;
+                c.phase = SCP_SCANNING;
+            } else if (!c.mac.empty()) {
+                c.state = 1;
+                c.phase = c.input ? SCP_INPUT : SCP_CONNECTED;
+            } else {
+                c.state = 0;
+                c.phase = SCP_IDLE;
+                c.input = false;
+            }
+        }
         ++setVer;
     }
     void wifiJoin(const std::string& ssid, int /*sec*/,

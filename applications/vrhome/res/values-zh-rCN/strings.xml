@@ -147,6 +147,14 @@
     <string name="set_v_ime_active">使用中</string>
     <string name="set_v_batt_fmt">电量 %d/5</string>
     <string name="set_v_ctrl_chg">充电中</string>
+    <string name="set_v_ctrl_binding">正在绑定手柄链路…</string>
+    <string name="set_v_ctrl_ready">手柄链路已就绪</string>
+    <string name="set_v_scan_wait">已请求扫描…</string>
+    <string name="set_v_ctrl_detected">已发现，正在连接…</string>
+    <string name="set_v_ctrl_input">输入活动中</string>
+    <string name="set_v_ctrl_failed">手柄链路错误</string>
+    <string name="set_v_scan_cancelled">扫描已取消</string>
+    <string name="set_v_scan_timeout">扫描超时</string>
     <string name="set_v_space">空格</string>
     <string name="lib_all">全部应用</string>
     <string name="lib_new_group">新建分组</string>

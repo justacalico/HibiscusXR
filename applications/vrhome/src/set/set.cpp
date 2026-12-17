@@ -183,11 +183,8 @@ static void rowTap(HudEngine* e, int i, int zone, int aux) {
         return;
     }
     case RK_SCANHDR:
-        if (r.id == SEC_CTRL) {
-            st.snap.flags ^= SFL_CTRL_SCAN;
-            if (e->backend) e->backend->settingsToggleScan();
-            return;
-        }
+        // never flip the local flag: the host owns the scan window and
+        // the card draws only the snapshot it reports back
         if (e->backend) e->backend->settingsScan(r.id);
         return;
     case RK_NET:
@@ -421,7 +418,11 @@ static const char* kSetFallback[UISET_COUNT] = {
     "Built-in", "The default sky dome and floor grid",
     "Not a readable zip", "No map.obj inside",
     "Only works in VR runtimes like WiVRn", "In use",
-    "Battery %d/5", "Charging", "space",
+    "Battery %d/5", "Charging",
+    "Binding controller link…", "Controller link ready",
+    "Scan requested…", "Found, connecting…", "Input active",
+    "Controller link error", "Scan cancelled", "Scan timed out",
+    "space",
 };
 
 static const char* setStr(HudEngine* e, int i) {
@@ -603,8 +604,7 @@ static void drawRowBody(HudEngine* e, const Mat4& vp, const float c[3],
         txR = reC - 0.024f - setSegCount(row.id) * kSetSegCellW;
         break;
     case RK_SCANHDR:
-        txR = row.id == SEC_CTRL ? reC - 0.016f
-                                 : setScanPillL() - 0.012f;
+        txR = setScanPillL() - 0.012f;
         break;
     case RK_NET: case RK_ENV: txR = reC - 0.055f; break;
     default: break;
@@ -706,8 +706,7 @@ static void drawRowBody(HudEngine* e, const Mat4& vp, const float c[3],
     case RK_SCANHDR: {
         const bool scanning =
             (row.id == SEC_WIFI && (st.snap.flags & SFL_WIFI_SCAN)) ||
-            (row.id == SEC_BT && (st.snap.flags & SFL_BT_SCAN)) ||
-            (row.id == SEC_CTRL && (st.snap.flags & SFL_CTRL_SCAN));
+            (row.id == SEC_BT && (st.snap.flags & SFL_BT_SCAN));
         const int idleStr = row.id == SEC_WIFI ? UISET_IDLE_WIFI
                           : row.id == SEC_BT ? UISET_IDLE_BT
                           : row.id == SEC_CTRL ? UISET_IDLE_CTRL
@@ -715,6 +714,11 @@ static void drawRowBody(HudEngine* e, const Mat4& vp, const float c[3],
         const int scanStr = row.id == SEC_WIFI ? UISET_SCAN_WIFI
                           : row.id == SEC_BT ? UISET_SCAN_BT
                           : UISET_SCAN_CTRL;
+        const int descId = row.id == SEC_CTRL ? setCtrlHeaderStr(st.snap)
+                          : scanning ? scanStr
+                          : idleStr >= 0 ? idleStr : UISET_IDLE_WIFI;
+        const bool live = row.id == SEC_CTRL
+            ? (st.snap.flags & SFL_CTRL_ACTIVE) != 0 : scanning;
         const float ic[3] = {c[0] + r[0]*(paneLx + 0.030f)*gs + up[0]*rcy,
                              c[1] + r[1]*(paneLx + 0.030f)*gs + up[1]*rcy,
                              c[2] + r[2]*(paneLx + 0.030f)*gs + up[2]*rcy};
@@ -722,17 +726,19 @@ static void drawRowBody(HudEngine* e, const Mat4& vp, const float c[3],
                                kPalAccent[2], ga};
         setGlyph(e, vp, SG_REFRESH, ic, r, up, 0.020f * gs, icol);
         const std::string t = fit(label, 0.0016f * gs, lxC + 0.040f, txR);
-        const std::string d = fit(
-            setStr(e, scanning ? scanStr : idleStr >= 0 ? idleStr
-                                                          : UISET_IDLE_WIFI),
-            0.0011f * gs, lxC + 0.040f, txR);
+        const std::string d = fit(setStr(e, descId), 0.0011f * gs,
+                                  lxC + 0.040f, txR);
         sText(e, vp, c, r, up, lx + 0.040f * gs, rcy + 0.016f * gs,
               t.c_str(), 0.0016f * gs, ga, false, false);
         sText(e, vp, c, r, up, lx + 0.040f * gs, rcy - 0.022f * gs,
-              d.c_str(), 0.0011f * gs, ga, false,
-              scanning ? false : true);
-        if (row.id != SEC_CTRL) {
-            const char* rt = setStr(e, UISET_REFRESH);
+              d.c_str(), 0.0011f * gs, ga, false, !live);
+        {
+            const bool ctrlScan = row.id == SEC_CTRL &&
+                ((st.snap.flags & SFL_CTRL_SCAN) ||
+                 (st.snap.flags & SFL_CTRL_ACTIVE));
+            const char* rt = row.id == SEC_CTRL
+                ? setStr(e, ctrlScan ? UISET_CANCEL : UISET_PAIR)
+                : setStr(e, UISET_REFRESH);
             float bx, phw;
             setScanPill(measureText(e, rt, 0.0011f * gs) / gs, &bx, &phw);
             const bool bhov = st.zone == SZONE_SCAN && st.hover == i;
@@ -885,26 +891,40 @@ static void drawRowBody(HudEngine* e, const Mat4& vp, const float c[3],
     }
     case RK_CTRL: {
         const SetCtrl& ct = st.snap.ctrl[row.aux];
-        const float battR = ct.batt >= 0 ? reC - 0.11f : txR;
+        char status[128];
+        status[0] = 0;
+        if (ct.batt >= 0)
+            snprintf(status, sizeof(status),
+                     setStr(e, UISET_CTRL_BATT_FMT), ct.batt);
+        if (ct.chg) {
+            char joined[192];
+            const char* chg = setStr(e, UISET_CTRL_CHG);
+            if (status[0])
+                snprintf(joined, sizeof(joined), "%s · %s", status, chg);
+            else
+                snprintf(joined, sizeof(joined), "%s", chg);
+            snprintf(status, sizeof(status), "%s", joined);
+        }
+        const float statusW = status[0]
+            ? measureText(e, status, 0.0011f * gs) / gs : 0.0f;
+        const float battR = status[0]
+            ? reC - 0.016f - statusW - 0.010f : txR;
         const std::string t = fit(
             setStr(e, UISET_LBL0 + (row.aux == 0 ? RID_CTRL_L
                                                 : RID_CTRL_R)),
             0.0014f * gs, lxC, battR);
         sText(e, vp, c, r, up, lx, rcy + 0.014f * gs, t.c_str(),
               0.0014f * gs, ga, false, false);
-        const int stateStr = ct.state == 1 ? UISET_CONNECTED
-                           : ct.state == 2 ? UISET_PAIRING
-                           : UISET_DISCONNECTED;
+        const int stateStr = setCtrlSlotStr(st.snap, row.aux);
+        const bool linked = stateStr == UISET_CONNECTED ||
+                            stateStr == UISET_CTRL_INPUT;
         const std::string d = fit(setStr(e, stateStr), 0.00105f * gs,
                                   lxC, battR);
         sText(e, vp, c, r, up, lx, rcy - 0.020f * gs, d.c_str(),
-              0.00105f * gs, ga, false, ct.state != 1);
-        if (ct.batt >= 0) {
-            char b[24];
-            snprintf(b, sizeof(b), setStr(e, UISET_CTRL_BATT_FMT),
-                     ct.batt);
-            const float bw = measureText(e, b, 0.0011f * gs);
-            sText(e, vp, c, r, up, (reC - 0.016f) * gs - bw, rcy, b,
+              0.00105f * gs, ga, false, !linked);
+        if (status[0]) {
+            const float bw = measureText(e, status, 0.0011f * gs);
+            sText(e, vp, c, r, up, (reC - 0.016f) * gs - bw, rcy, status,
                   0.0011f * gs, ga, false, true);
         }
         break;

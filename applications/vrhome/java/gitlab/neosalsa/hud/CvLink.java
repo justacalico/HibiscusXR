@@ -41,7 +41,8 @@ final class CvLink implements CtrlService {
             TR_INTERRUPT_PAIR = 28, TR_DEV_BLE_MAC = 39,
             TR_USB_PAIR = 43, TR_CV2_CONN = 45, TR_START_PAIR = 50,
             TR_STOP_PAIR = 51, TR_SET_UNITY = 54, TR_CHARGING = 62;
-    private static final int CB_THREAD_STARTED = 4;
+    private static final int CB_CONNECT_STATUS = 1, CB_THREAD_STARTED = 4,
+            CB_UNBIND = 7, CB_STATUS = 8;
     private static final int BATTERY_INDEX = 8;
     private static final String ACTION_SCREEN_ON =
             "android.intent.action.SCREEN_ON";
@@ -88,8 +89,26 @@ final class CvLink implements CtrlService {
                 ? new CvLink(ctx) : null;
     }
 
+    // post a link lifecycle event to the main thread; failures are kept
+    // so the settings card can show them instead of a stuck overlay
+    private void emit(final int event, final int a, final int b) {
+        main.post(new Runnable() {
+            @Override public void run() {
+                Listener l = listener;
+                if (l != null) l.onLinkEvent(event, a, b);
+            }
+        });
+    }
+
+    private void fail(int code) {
+        Log.w(TAG, "ctrl link op failed: " + code);
+        emit(CtrlService.EV_FAIL, code, 0);
+    }
+
     @Override public void attach(Listener l) {
         listener = l;
+        // releaseConn() clears conn on disconnect/death/null bind, so a
+        // non-null conn is either live or a bind still in flight
         if (conn != null) return;
         conn = new ServiceConnection() {
             @Override public void onServiceConnected(
@@ -97,8 +116,15 @@ final class CvLink implements CtrlService {
                 svc = b;
                 threadUp = false;
                 seedTried = false;
+                emit(CtrlService.EV_BOUND, 0, 0);
+                final IBinder bound = b;
                 work.post(new Runnable() {
                     @Override public void run() {
+                        // a stale init queued before a close/re-bind must
+                        // not drive a newer binder or a detached one
+                        if (svc != bound) return;
+                        prevState[0] = -1;
+                        prevState[1] = -1;
                         powerStation();
                         // the stock client announces itself with a 4-part
                         // version; anything >= 2.8.0.0 flips the service
@@ -129,7 +155,10 @@ final class CvLink implements CtrlService {
             }
             @Override public void onServiceDisconnected(
                     ComponentName n) {
-                svc = null;
+                // the process died: drop the binding so a retry or poke
+                // can bind fresh instead of sticking on a dead connection
+                releaseConn();
+                emit(CtrlService.EV_DOWN, 0, 0);
                 if (listener != null) listener.onChange();
             }
             // a dead binding never reconnects on its own: drop the conn so
@@ -137,11 +166,13 @@ final class CvLink implements CtrlService {
             // zombie connection
             @Override public void onBindingDied(ComponentName n) {
                 releaseConn();
+                emit(CtrlService.EV_DOWN, 0, 0);
                 if (listener != null) listener.onChange();
             }
             @Override public void onNullBinding(ComponentName n) {
-                svc = null;
                 releaseConn();
+                fail(0);
+                if (listener != null) listener.onChange();
             }
         };
         try {
@@ -153,10 +184,12 @@ final class CvLink implements CtrlService {
                 // a refused bind leaves conn set forever - drop it or no
                 // later attach can ever retry
                 conn = null;
+                fail(0);
             }
         } catch (Throwable t) {
             conn = null;
             Log.w(TAG, "ctrl bind failed", t);
+            fail(0);
         }
     }
 
@@ -166,6 +199,8 @@ final class CvLink implements CtrlService {
 
     private void releaseConn() {
         svc = null;
+        threadUp = false;
+        wantPair = false;
         if (conn != null) {
             try { ctx.unbindService(conn); } catch (Throwable ignored) {}
             conn = null;
@@ -191,6 +226,8 @@ final class CvLink implements CtrlService {
 
     @Override public boolean bound() { return svc != null; }
 
+    @Override public boolean ready() { return svc != null && threadUp; }
+
     // the interface token must lead the parcel: callers never write into
     // the request themselves, they pass int args here so the token always
     // lands at offset 0 where the service's enforceInterface reads it
@@ -200,7 +237,10 @@ final class CvLink implements CtrlService {
         for (int a : args) in.writeInt(a);
         Parcel out = Parcel.obtain();
         try {
-            svc.transact(code, in, out, 0);
+            if (!svc.transact(code, in, out, 0)) {
+                out.recycle();
+                return null;
+            }
             out.readException();
             return out;
         } catch (Throwable t) {
@@ -234,11 +274,33 @@ final class CvLink implements CtrlService {
                 Parcel reply, int flags) {
             try { data.enforceInterface(CB_IFACE); }
             catch (Throwable t) { return false; }
+            int a = 0, b = 0;
+            try {
+                if (code == CB_CONNECT_STATUS) {
+                    a = data.readInt();
+                    b = data.readInt();
+                } else if (code == CB_STATUS || code == CB_UNBIND) {
+                    a = data.readInt();
+                }
+            } catch (Throwable ignored) {}
             lastBeatMs = android.os.SystemClock.uptimeMillis();
             if (!threadUp)
                 main.post(new Runnable() {
                     @Override public void run() { onPush(); }
                 });
+            // callback transaction codes are the callback interface's
+            // own oneway methods, not command brackets: 1 connect status
+            // (slot, status), 4 thread started, 7 unbind status, 8
+            // controller status (2 = scan mode live per R13)
+            final int ev;
+            switch (code) {
+            case CB_CONNECT_STATUS: ev = CtrlService.EV_CB_CONNECT; break;
+            case CB_STATUS:         ev = CtrlService.EV_CB_STATUS; break;
+            case CB_UNBIND:         ev = CtrlService.EV_CB_UNBIND; break;
+            case CB_THREAD_STARTED: ev = CtrlService.EV_CB_THREAD; break;
+            default:                ev = 0; break;
+            }
+            if (ev != 0) emit(ev, a, b);
             return true;
         }
     };
@@ -250,6 +312,7 @@ final class CvLink implements CtrlService {
         // card's version and stall the render thread on snapshot calls
         if (threadUp) return;
         threadUp = true;
+        emit(CtrlService.EV_READY, 0, 0);
         if (wantPair && svc != null)
             work.post(new Runnable() {
                 @Override public void run() { pairNow(); }
@@ -310,29 +373,47 @@ final class CvLink implements CtrlService {
         try {
             in.writeInterfaceToken(IFACE);
             in.writeStrongBinder(cb);
-            svc.transact(TR_REGISTER_CB, in, null,
-                    IBinder.FLAG_ONEWAY);
-        } catch (Throwable ignored) {}
+            IBinder s = svc;
+            if (s == null || !s.transact(TR_REGISTER_CB, in, null,
+                    IBinder.FLAG_ONEWAY))
+                fail(TR_REGISTER_CB);
+        } catch (Throwable t) {
+            fail(TR_REGISTER_CB);
+        }
         in.recycle();
     }
 
     private final int[] prevState = {-1, -1};
 
-    @Override public void poll(SettingsState.CtrlSlot[] slots) {
-        if (svc == null || !threadUp) return;
+    @Override public int poll(SettingsState.CtrlSlot[] slots) {
+        if (svc == null || !threadUp) return 0;
+        int failed = 0;
         for (int i = 0; i < slots.length; ++i) {
             SettingsState.CtrlSlot c = slots[i];
             Parcel r = transact(TR_CV2_CONN, i);
-            int st = 0;
-            if (r != null) {
-                try { st = r.readInt(); } catch (Throwable ignored) {}
-                r.recycle();
+            if (r == null) {
+                // keep the last known link fields; the caller surfaces
+                // the transaction failure instead of a fake disconnect
+                failed = TR_CV2_CONN;
+                continue;
             }
+            int st;
+            try { st = r.readInt(); }
+            catch (Throwable t) {
+                r.recycle();
+                failed = TR_CV2_CONN;
+                continue;
+            }
+            r.recycle();
             c.state = st;
+            if (st != 1) c.input = false;
             // identity rides the connect edge, not the poll: the MAC/SN
             // queries spawn real station tasks and keeping them in the
             // 2s loop starves an open scan window
             if (st == 1 && prevState[i] != 1) {
+                c.input = false;
+                c.mac = "";
+                c.serial = "";
                 // the service numbers the two stations 1,2 - left, right
                 r = transact(TR_DEV_BLE_MAC, i + 1);
                 if (r != null) {
@@ -350,7 +431,12 @@ final class CvLink implements CtrlService {
                 c.mac = "";
                 c.serial = "";
             }
-            prevState[i] = c.state;
+            prevState[i] = st;
+            if (st != 1) {
+                c.batt = -1;
+                c.chg = false;
+                continue;
+            }
             r = transact(TR_CHARGING, i);
             if (r != null) {
                 try { c.chg = r.readInt() != 0; }
@@ -358,7 +444,8 @@ final class CvLink implements CtrlService {
                 r.recycle();
             }
             // getControllerKeyEvent's int[] carries the battery level at
-            // index 8
+            // index 8; any non-zero field before it is a live key/input
+            // event for this slot
             r = transact(TR_KEY_EVENT, i);
             if (r != null) {
                 try {
@@ -367,34 +454,79 @@ final class CvLink implements CtrlService {
                         c.batt = b[BATTERY_INDEX];
                     else if (b != null && b.length > 0)
                         c.batt = b[0];
+                    boolean input = false;
+                    if (b != null)
+                        for (int k = 0; k < b.length; ++k)
+                            if (k != BATTERY_INDEX && b[k] != 0) {
+                                input = true;
+                                break;
+                            }
+                    if (input) c.input = true;
                 } catch (Throwable ignored) {}
                 r.recycle();
             }
         }
+        if (failed == 0) {
+            // both slots connected ends the pair window on the service
+            // side too: clear the pending pair latch so poke() can wake
+            // a dead worker again, without sending a stop command
+            boolean both = slots.length > 0;
+            for (SettingsState.CtrlSlot c : slots)
+                if (c.state != 1) { both = false; break; }
+            if (both) wantPair = false;
+        }
+        return failed;
     }
 
     private static String nullToEmpty(String s) {
         return s == null ? "" : s;
     }
 
+    // interrupt closes the native scan; stop clears the service's
+    // needstartpairing latch, which interrupt alone leaves set
+    private void stopPairingNow() {
+        if (svc == null) return;
+        Parcel r = transact(TR_INTERRUPT_PAIR);
+        if (r == null) fail(TR_INTERRUPT_PAIR);
+        else r.recycle();
+        r = transact(TR_STOP_PAIR, 0);
+        if (r == null) fail(TR_STOP_PAIR);
+        else r.recycle();
+    }
+
     @Override public void setPairing(final boolean on) {
         wantPair = on;
+        if (!on) {
+            // a close is often immediately followed by detach(), which
+            // drops the binder - send stop/interrupt before that can
+            // happen; SettingsState calls this from its worker thread
+            Looper me = Looper.myLooper();
+            if (me != null && me != Looper.getMainLooper()) {
+                stopPairingNow();
+            } else {
+                work.post(new Runnable() {
+                    @Override public void run() { stopPairingNow(); }
+                });
+            }
+            return;
+        }
         work.post(new Runnable() {
             @Override public void run() {
-                if (svc == null) return;
-                if (!on) {
-                    // interrupt closes the native scan; stop clears the
-                    // service's needstartpairing latch, which interrupt
-                    // alone leaves set
-                    Parcel r = transact(TR_INTERRUPT_PAIR);
-                    if (r != null) r.recycle();
-                    r = transact(TR_STOP_PAIR, 0);
-                    if (r != null) r.recycle();
+                if (svc == null) {
+                    wantPair = false;
+                    fail(0);
                     return;
                 }
                 if (!threadUp) {
                     Parcel r = transact(TR_START_THREAD, 1, 1);
-                    if (r != null) r.recycle();
+                    if (r == null) {
+                        // do not leave the pair latch set after a failed
+                        // start: poke() must still be allowed to restart
+                        wantPair = false;
+                        fail(TR_START_THREAD);
+                    } else {
+                        r.recycle();
+                    }
                     lastBeatMs = android.os.SystemClock.uptimeMillis();
                     return;   // onPush() fires pairNow() once up
                 }
@@ -409,9 +541,11 @@ final class CvLink implements CtrlService {
     // latch, so every start here is preceded by one
     private void restartThread() {
         Parcel r = transact(TR_STOP_THREAD);
-        if (r != null) r.recycle();
+        if (r == null) fail(TR_STOP_THREAD);
+        else r.recycle();
         r = transact(TR_START_THREAD, 1, 1);
-        if (r != null) r.recycle();
+        if (r == null) fail(TR_START_THREAD);
+        else r.recycle();
     }
 
     // the service latches needstartpairing and ignores every later start
@@ -420,9 +554,19 @@ final class CvLink implements CtrlService {
     // passed as 0 for an open scan
     private void pairNow() {
         Parcel r = transact(TR_STOP_PAIR, 0);
-        if (r != null) r.recycle();
+        if (r == null) {
+            wantPair = false;
+            fail(TR_STOP_PAIR);
+            return;
+        }
+        r.recycle();
         r = transact(TR_START_PAIR, 0);
-        if (r != null) r.recycle();
+        if (r == null) {
+            wantPair = false;
+            fail(TR_START_PAIR);
+        } else {
+            r.recycle();
+        }
     }
 
     @Override public void debugTransact(final int code, final int arg) {
@@ -471,7 +615,10 @@ final class CvLink implements CtrlService {
     @Override public void unbindAll() {
         work.post(new Runnable() {
             @Override public void run() {
-                if (svc == null) return;
+                if (svc == null) {
+                    fail(0);
+                    return;
+                }
                 unbindAllNow();
             }
         });
@@ -481,7 +628,8 @@ final class CvLink implements CtrlService {
         // setControllerUnbind takes the slot index; clear both
         for (int i = 0; i < 2; ++i) {
             Parcel r = transact(TR_UNBIND, i);
-            if (r != null) r.recycle();
+            if (r == null) fail(TR_UNBIND);
+            else r.recycle();
         }
     }
 
@@ -540,7 +688,8 @@ final class CvLink implements CtrlService {
                     // worker from an idle one - only a long push silence
                     // (and no open scan window) earns a restart
                     long now = android.os.SystemClock.uptimeMillis();
-                    if (!wantPair && now - lastBeatMs > THREAD_DEAD_MS) {
+                    if (svc != null && !wantPair &&
+                        now - lastBeatMs > THREAD_DEAD_MS) {
                         lastBeatMs = now;
                         // restart kills the worker - drop the flag so the
                         // first push of the new thread re-fires pairNow

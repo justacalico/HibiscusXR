@@ -6,7 +6,7 @@ final class NullCtrlService implements CtrlService {
     @Override public void attach(Listener l) {}
     @Override public void detach() {}
     @Override public boolean bound() { return false; }
-    @Override public void poll(SettingsState.CtrlSlot[] slots) {}
+    @Override public int poll(SettingsState.CtrlSlot[] slots) { return 0; }
     @Override public void setPairing(boolean on) {}
     @Override public void unbindAll() {}
     @Override public void poke() {}

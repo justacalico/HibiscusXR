@@ -26,6 +26,12 @@ PATCHES = [
     ("libPvr_UnitySDKCV.so", 309822, "ff f7 d7 f8", "00 bf 00 bf", "code"),
 ]
 
+# These rows disabled emSpiSensorThreadMain's loop and are intentionally absent.
+REMOVED = [
+    ("libCVController.so", 253130, "e3 58", "00 23"),
+    ("libCVController.so", 253132, "1b 78", "00 23"),
+]
+
 
 def unhex(text):
     return bytes.fromhex(text)
@@ -42,7 +48,13 @@ def disasm(md, text, address):
 def script_entries():
     entries = []
     pattern = re.compile(r'^patch\s+(\S+)\s+(\d+)\s+"([0-9a-f ]+)"\s+"([0-9a-f ]+)"', re.M)
+    # Accept the current table format: "name|offset|old|new"
+    table = re.compile(r'^\s*"([^"|]+)\|(\d+)\|([0-9a-f ]+)\|([0-9a-f ]+)"\s*,?\s*$', re.M)
     for match in pattern.finditer(SCRIPT.read_text()):
+        entries.append((match.group(1), int(match.group(2)), match.group(3), match.group(4)))
+    if entries:
+        return entries
+    for match in table.finditer(SCRIPT.read_text()):
         entries.append((match.group(1), int(match.group(2)), match.group(3), match.group(4)))
     return entries
 
@@ -54,6 +66,12 @@ def main():
     expected_entries = [(name, offset, old, new) for name, offset, old, new, _ in PATCHES]
     if entries != expected_entries:
         failures.append("patch script entries differ from the audited table")
+
+    script_text = SCRIPT.read_text()
+    for name, offset, old, new in REMOVED:
+        row = f"{name}|{offset}|{old}|{new}"
+        if row in script_text:
+            failures.append(f"removed run-flag patch is present in script: {row}")
 
     for name, offset, old, new, kind in PATCHES:
         if len(unhex(old)) != len(unhex(new)):

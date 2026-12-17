@@ -89,6 +89,12 @@ const char* setSegValue(int pick, int opt);
 void setScanPill(float textW, float* x, float* hw);
 float setScanPillL();
 
+// the controller header's status line and one slot's subtitle, as
+// UiSetStr slots. They read the explicit flags/phase, never a raw link
+// integer, so "Pairing…" cannot stick when no scan is running.
+int setCtrlHeaderStr(const SetSnap& snap);
+int setCtrlSlotStr(const SetSnap& snap, int slot);
+
 // the about row's hero group: the brand mark left of the two-line text
 // block, centred as a unit on the row. minL pins the group's left edge
 // when a long translation would overflow the row; iconX is the mark's

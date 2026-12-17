@@ -36,7 +36,31 @@ enum SetTxt {
 enum SetFlagBits {
     SFL_WIFI_SCAN = 1,
     SFL_BT_SCAN = 2,
-    SFL_CTRL_SCAN = 4,
+    SFL_CTRL_SCAN = 4,       // a scan is requested (or still running)
+    SFL_CTRL_BOUND = 8,      // the link service is bound
+    SFL_CTRL_READY = 16,     // the service's callback/SPI worker is up
+    SFL_CTRL_ACTIVE = 32,    // feedbackControllerStatus(2): scan mode live
+    SFL_CTRL_FAILED = 64,    // the last link operation failed
+    SFL_CTRL_CANCELLED = 128,// the user closed the scan window
+    SFL_CTRL_TIMEOUT = 256,  // the scan window hit its deadline
+};
+
+// one controller slot's display phase. This is an explicit wire value so
+// the card never has to infer pairing from a link-state integer. Keep in
+// step with SettingsState.java's SCP_* constants.
+enum SetCtrlPhase {
+    SCP_IDLE = 0,       // bound/ready, idle, no scan window
+    SCP_CONNECTED,      // link up, input not seen yet
+    SCP_SCAN_REQ,       // scan requested, service has not confirmed it
+    SCP_SCANNING,       // feedbackControllerStatus(2) says scan mode is live
+    SCP_DETECTED,       // a controller is found and connecting (state 2)
+    SCP_INPUT,          // connected and a key/input event has arrived
+    SCP_BINDING,        // binder is not bound yet
+    SCP_STARTING,       // bound, waiting for the callback/SPI worker
+    SCP_FAILED,         // the last scan/unbind/link operation failed
+    SCP_CANCELLED,      // the user cancelled the scan
+    SCP_TIMEOUT,        // the scan window expired
+    SCP_COUNT
 };
 
 // wifi security buckets, the flutter app's split of the caps string
@@ -121,11 +145,17 @@ struct SetXpOpt {
     bool on = false;
 };
 
-// one controller slot: state 0 idle / 1 connected / 2 pairing, -1 unknown
+// one controller slot: state is the service's raw link value (0 idle,
+// 1 connected, 2 connecting, -1 unknown); phase is the explicit display
+// phase above. Keeping both lets the UI show a truthful phase while the
+// raw link value stays available to the poll logic.
 struct SetCtrl {
     int state = 0;
+    int phase = SCP_IDLE;
+    int err = 0;        // 0 none, otherwise the failed transaction/op code
     int batt = -1;      // 0..5 bars, -1 unknown
     bool chg = false;
+    bool input = false; // a key event arrived on this slot
     std::string mac, serial;
 };
 
@@ -246,6 +276,9 @@ enum UiSetStr {
     UISET_ENV_BUILTIN_D,
     UISET_ENV_BAD,     UISET_ENV_NOMAP,  UISET_ENV_PT_VR,
     UISET_IME_ACTIVE,  UISET_CTRL_BATT_FMT, UISET_CTRL_CHG,
+    UISET_CTRL_BINDING, UISET_CTRL_READY, UISET_SCAN_WAIT,
+    UISET_CTRL_DETECTED, UISET_CTRL_INPUT, UISET_CTRL_FAILED,
+    UISET_SCAN_CANCELLED, UISET_SCAN_TIMEOUT,
     UISET_SPACE,
     UISET_COUNT
 };

@@ -48,7 +48,15 @@ public class SettingsState {
     static final int TX_SSID = 0, TX_THEME = 1, TX_ENV = 2, TX_LANG = 3,
             TX_MODEL = 4, TX_ANDROID = 5, TX_HBVER = 6;
     static final int SEC_WIFI = 0, SEC_BT = 1, SEC_CTRL = 2, SEC_ENV = 4;
-    static final int FL_WIFI_SCAN = 1, FL_BT_SCAN = 2, FL_CTRL_SCAN = 4;
+    static final int FL_WIFI_SCAN = 1, FL_BT_SCAN = 2, FL_CTRL_SCAN = 4,
+            FL_CTRL_BOUND = 8, FL_CTRL_READY = 16, FL_CTRL_ACTIVE = 32,
+            FL_CTRL_FAILED = 64, FL_CTRL_CANCELLED = 128,
+            FL_CTRL_TIMEOUT = 256;
+    // keep in step with src/set/item.h's SetCtrlPhase
+    static final int SCP_IDLE = 0, SCP_CONNECTED = 1, SCP_SCAN_REQ = 2,
+            SCP_SCANNING = 3, SCP_DETECTED = 4, SCP_INPUT = 5,
+            SCP_BINDING = 6, SCP_STARTING = 7, SCP_FAILED = 8,
+            SCP_CANCELLED = 9, SCP_TIMEOUT = 10;
     static final int WSEC_OPEN = 0, WSEC_WEP = 1, WSEC_WPA = 2;
 
     private static final String SHOW_TOUCHES = "show_touches";
@@ -108,7 +116,11 @@ public class SettingsState {
         public boolean on;
     }
     public static class CtrlSlot {
-        public int state; public int batt; public boolean chg;
+        public int state;       // raw link state: 0 idle, 1 connected, 2 link
+        public int phase;       // explicit SCP_* display phase
+        public int err;         // 0 none, else failed transaction/op code
+        public int batt; public boolean chg;
+        public boolean input;   // a key/input event was seen on this link
         public String mac; public String serial;
     }
 
@@ -128,37 +140,172 @@ public class SettingsState {
     private final java.util.Set<String> aclLinked = new java.util.HashSet<>();
 
     private final CtrlService ctrlLink;
-    private volatile boolean ctrlScanning;
+    // explicit link/scan lifecycle: requested is ours, active comes only
+    // from the service's feedbackControllerStatus(2) callback. The card
+    // never infers "pairing" from a poll slot or flips a local flag.
+    private volatile boolean ctrlScanReq;
+    private volatile boolean ctrlScanActive;
+    private volatile boolean ctrlBound;
+    private volatile boolean ctrlReady;
+    private volatile boolean ctrlCancelled;
+    private volatile boolean ctrlTimedOut;
+    private volatile int ctrlErr;
+    private volatile int ctrlPollErr;
     private final CtrlSlot[] ctrl = {new CtrlSlot(), new CtrlSlot()};
 
     private final Runnable ctrlPoll = new Runnable() {
         @Override public void run() {
             if (!ctrlLink.bound() || section < 0) return;
             pollCtrl();
-            work.postDelayed(this, POLL_MS);
+            if (ctrlLink.bound() && section >= 0)
+                work.postDelayed(this, POLL_MS);
         }
     };
-    private final Runnable ctrlScanOff = new Runnable() {
+    // poll kicks run on the work thread, so a burst of events can never
+    // leave two delayed poll chains running
+    private final Runnable ctrlKick = new Runnable() {
         @Override public void run() {
-            ctrlScanning = false;
+            work.removeCallbacks(ctrlPoll);
+            if (ctrlLink.bound() && section >= 0) work.post(ctrlPoll);
+        }
+    };
+    private void kickCtrlPoll() {
+        work.removeCallbacks(ctrlKick);
+        work.post(ctrlKick);
+    }
+    private final Runnable ctrlScanTimeout = new Runnable() {
+        @Override public void run() {
+            if (!ctrlScanReq && !ctrlScanActive) return;
+            ctrlScanReq = false;
+            ctrlScanActive = false;
+            ctrlTimedOut = true;
+            ctrlCancelled = false;
+            pendingScan = false;
+            main.removeCallbacks(ctrlScanTimeout);
+            refreshCtrlPhases();
             // the service's own pair latch survives the timeout, so the
             // scan has to be closed there too or a later tap lands on
             // "already in startPairingMode" and never re-opens the window
-            ctrlLink.setPairing(false);
+            work.post(new Runnable() {
+                @Override public void run() { ctrlLink.setPairing(false); }
+            });
             bump();
         }
     };
+
+    private void armCtrlScanTimeout() {
+        main.removeCallbacks(ctrlScanTimeout);
+        main.postDelayed(ctrlScanTimeout, SCAN_TIMEOUT_MS);
+    }
 
     // a link state change can both refresh the card and (re)start the
     // poll loop - it self-gates on bound() when the bind drops again
     private final CtrlService.Listener ctrlListener =
             new CtrlService.Listener() {
         @Override public void onChange() {
-            work.post(ctrlPoll);
+            if (section < 0) return;
+            kickCtrlPoll();
             if (pendingScan && ctrlLink.bound()) {
                 pendingScan = false;
-                ctrlScan(true);
+                if (ctrlScanReq) work.post(new Runnable() {
+                    @Override public void run() {
+                        ctrlLink.setPairing(true);
+                    }
+                });
             }
+            bump();
+        }
+
+        @Override public void onLinkEvent(int event, int a, int b) {
+            if (section < 0) return;
+            boolean poll = false;
+            boolean reset = false;
+            switch (event) {
+            case CtrlService.EV_BOUND:
+                ctrlBound = true;
+                ctrlReady = ctrlLink.ready();
+                ctrlErr = 0;
+                ctrlPollErr = 0;
+                if (pendingScan) {
+                    pendingScan = false;
+                    if (ctrlScanReq) work.post(new Runnable() {
+                        @Override public void run() {
+                            ctrlLink.setPairing(true);
+                        }
+                    });
+                }
+                poll = true;
+                reset = true;
+                break;
+            case CtrlService.EV_DOWN:
+                // losing the service is an explicit failure, never an
+                // indefinite "binding" state
+                ctrlBound = false;
+                ctrlReady = false;
+                ctrlScanReq = false;
+                ctrlScanActive = false;
+                ctrlTimedOut = false;
+                ctrlCancelled = false;
+                ctrlErr = a != 0 ? a : 1;
+                ctrlPollErr = 0;
+                pendingScan = false;
+                main.removeCallbacks(ctrlScanTimeout);
+                reset = true;
+                break;
+            case CtrlService.EV_READY:
+                ctrlBound = true;
+                ctrlReady = true;
+                ctrlErr = 0;
+                poll = true;
+                break;
+            case CtrlService.EV_FAIL:
+                ctrlErr = a != 0 ? a : 1;
+                ctrlScanReq = false;
+                ctrlScanActive = false;
+                pendingScan = false;
+                main.removeCallbacks(ctrlScanTimeout);
+                break;
+            case CtrlService.EV_CB_CONNECT:
+                // feedbackConnectStatus(slot, status) only prompts a
+                // poll; the poll loop still closes the scan window only
+                // once both slots read connected (R13 behaviour), so
+                // one connect cannot hide a scan.
+                poll = true;
+                break;
+            case CtrlService.EV_CB_STATUS:
+                // feedbackControllerStatus: 2 is the station confirming
+                // it entered pair scan (R13 ControllerClient.kt). It is
+                // not a connection state; other values leave the state
+                // unchanged. A late 2 after cancel/timeout must not
+                // reopen a closed window.
+                if (a == 2 && !ctrlCancelled && !ctrlTimedOut) {
+                    ctrlScanReq = true;
+                    ctrlScanActive = true;
+                    ctrlTimedOut = false;
+                    ctrlCancelled = false;
+                    ctrlErr = 0;
+                    pendingScan = false;
+                    armCtrlScanTimeout();
+                    poll = true;
+                }
+                break;
+            case CtrlService.EV_CB_UNBIND:
+                // R13 feedbackControllerUnbind only refreshes the link;
+                // the poll decides whether a slot actually dropped
+                poll = true;
+                break;
+            case CtrlService.EV_CB_THREAD:
+                ctrlBound = true;
+                ctrlReady = true;
+                ctrlErr = 0;
+                poll = true;
+                break;
+            default:
+                break;
+            }
+            if (reset) resetCtrlSlots();
+            refreshCtrlPhases();
+            if (poll) kickCtrlPoll();
             bump();
         }
     };
@@ -269,11 +416,11 @@ public class SettingsState {
     public int version() { return ver; }
 
     public void section(final int s) {
+        if (s < 0) { closed(); return; }
         section = s;
         work.post(new Runnable() {
             @Override public void run() {
-                if (s >= 0) ctrlLink.attach(ctrlListener);
-                else ctrlLink.detach();
+                ctrlLink.attach(ctrlListener);
                 if (s == SEC_WIFI) wifiScan();
                 else if (s == SEC_BT) btScan();
             }
@@ -283,7 +430,19 @@ public class SettingsState {
 
     public void closed() {
         section = -1;
-        ctrlScanning = false;
+        pendingScan = false;
+        ctrlScanReq = false;
+        ctrlScanActive = false;
+        ctrlCancelled = false;
+        ctrlTimedOut = false;
+        ctrlErr = 0;
+        ctrlPollErr = 0;
+        ctrlBound = false;
+        ctrlReady = false;
+        main.removeCallbacks(ctrlScanTimeout);
+        work.removeCallbacks(ctrlKick);
+        work.removeCallbacks(ctrlPoll);
+        resetCtrlSlots();
         work.post(new Runnable() {
             @Override public void run() {
                 // drop the service-side pair latch as well - the binder
@@ -303,7 +462,8 @@ public class SettingsState {
         try { ctx.unregisterReceiver(rx); } catch (Throwable ignored) {}
         ctx.getContentResolver().unregisterContentObserver(obs);
         work.removeCallbacks(ctrlPoll);
-        main.removeCallbacks(ctrlScanOff);
+        work.removeCallbacks(ctrlKick);
+        main.removeCallbacks(ctrlScanTimeout);
     }
 
     // ----------------------------------------------------- snapshot
@@ -331,7 +491,14 @@ public class SettingsState {
         s.ipd = globalFloat(IPD, IPD_DEFAULT_MM);
         s.flags = (wifiScanning ? FL_WIFI_SCAN : 0)
                 | (btDiscovering ? FL_BT_SCAN : 0)
-                | (ctrlScanning ? FL_CTRL_SCAN : 0);
+                | (ctrlScanReq ? FL_CTRL_SCAN : 0)
+                | (ctrlBound ? FL_CTRL_BOUND : 0)
+                | (ctrlReady ? FL_CTRL_READY : 0)
+                | (ctrlScanActive ? FL_CTRL_ACTIVE : 0)
+                | (ctrlErr != 0 || ctrlPollErr != 0
+                        ? FL_CTRL_FAILED : 0)
+                | (ctrlCancelled ? FL_CTRL_CANCELLED : 0)
+                | (ctrlTimedOut ? FL_CTRL_TIMEOUT : 0);
         String ssid = "";
         if (wm != null) {
             WifiInfo wi = wm.getConnectionInfo();
@@ -804,6 +971,7 @@ public class SettingsState {
     public void scan(int sec) {
         if (sec == SEC_WIFI) wifiScan();
         else if (sec == SEC_BT) btScan();
+        else if (sec == SEC_CTRL) toggleScan();
         else if (sec == SEC_ENV) bump();
     }
 
@@ -818,20 +986,75 @@ public class SettingsState {
     }
 
     // ----------------------------------------------------- ctrl svc
+    private int ctrlErrCode() {
+        final int e = ctrlErr;
+        return e != 0 ? e : ctrlPollErr;
+    }
+
+    // derive one slot's display phase from the explicit lifecycle only;
+    // the raw link state is left untouched
+    private void applyCtrlPhase(CtrlSlot n) {
+        final int err = ctrlErrCode();
+        if (!ctrlBound) n.phase = SCP_BINDING;
+        else if (!ctrlReady) n.phase = SCP_STARTING;
+        else if (n.state == 1)
+            n.phase = n.input ? SCP_INPUT : SCP_CONNECTED;
+        else if (n.state == 2) n.phase = SCP_DETECTED;
+        else if (ctrlScanActive) n.phase = SCP_SCANNING;
+        else if (ctrlScanReq) n.phase = SCP_SCAN_REQ;
+        else if (err != 0) n.phase = SCP_FAILED;
+        else if (ctrlTimedOut) n.phase = SCP_TIMEOUT;
+        else if (ctrlCancelled) n.phase = SCP_CANCELLED;
+        else n.phase = SCP_IDLE;
+        n.err = err;
+    }
+
+    private void refreshCtrlPhases() {
+        synchronized (ctrl) {
+            for (CtrlSlot c : ctrl) applyCtrlPhase(c);
+        }
+    }
+
+    private void resetCtrlSlots() {
+        synchronized (ctrl) {
+            for (CtrlSlot c : ctrl) {
+                c.state = 0;
+                c.batt = -1;
+                c.chg = false;
+                c.input = false;
+                c.mac = "";
+                c.serial = "";
+                applyCtrlPhase(c);
+            }
+        }
+    }
+
     private void pollCtrl() {
         final CtrlSlot[] next = new CtrlSlot[ctrl.length];
         synchronized (ctrl) {
             for (int i = 0; i < ctrl.length; ++i) next[i] = copy(ctrl[i]);
         }
-        ctrlLink.poll(next);
+        final int perr = ctrlLink.poll(next);
+        ctrlBound = ctrlLink.bound();
+        ctrlReady = ctrlLink.ready();
+        ctrlPollErr = perr;
+        if (perr == 0 && ctrlBound && ctrlReady &&
+            next.length > 1 && next[0].state == 1 && next[1].state == 1) {
+            // both links connected: the scan window is over (no stop
+            // command is sent, matching R13's local close)
+            ctrlScanReq = false;
+            ctrlScanActive = false;
+            ctrlTimedOut = false;
+            ctrlCancelled = false;
+            ctrlErr = 0;
+            pendingScan = false;
+            main.removeCallbacks(ctrlScanTimeout);
+        }
         boolean dirty = false;
         synchronized (ctrl) {
-            // raw link state to the card's display state: a link scan
-            // turns "not connected" into "pairing" until it finishes
             for (int i = 0; i < ctrl.length; ++i) {
                 CtrlSlot n = next[i];
-                n.state = ctrlScanning && n.state == 0 ? 2 :
-                        n.state == 0 ? 0 : 1;
+                applyCtrlPhase(n);
                 if (!sameCtrl(ctrl[i], n)) dirty = true;
                 copyInto(ctrl[i], n);
             }
@@ -840,13 +1063,15 @@ public class SettingsState {
     }
 
     private static void copyInto(CtrlSlot dst, CtrlSlot src) {
-        dst.state = src.state; dst.batt = src.batt; dst.chg = src.chg;
+        dst.state = src.state; dst.phase = src.phase; dst.err = src.err;
+        dst.batt = src.batt; dst.chg = src.chg; dst.input = src.input;
         dst.mac = src.mac; dst.serial = src.serial;
     }
 
     private static boolean sameCtrl(CtrlSlot a, CtrlSlot b) {
-        return a.state == b.state && a.batt == b.batt &&
-                a.chg == b.chg && eqStr(a.mac, b.mac) &&
+        return a.state == b.state && a.phase == b.phase &&
+                a.err == b.err && a.batt == b.batt && a.chg == b.chg &&
+                a.input == b.input && eqStr(a.mac, b.mac) &&
                 eqStr(a.serial, b.serial);
     }
 
@@ -854,31 +1079,57 @@ public class SettingsState {
         return a == null ? b == null : a.equals(b);
     }
 
-    public void toggleScan() {
-        if (!ctrlLink.bound()) return;
-        ctrlScanning = !ctrlScanning;
-        ctrlLink.setPairing(ctrlScanning);
-        if (ctrlScanning) {
-            main.removeCallbacks(ctrlScanOff);
-            main.postDelayed(ctrlScanOff, SCAN_TIMEOUT_MS);
-        }
-        bump();
-    }
+    public void toggleScan() { ctrlScan(!ctrlScanReq && !ctrlScanActive); }
 
-    // drives the scan state even with the card closed: the bind is async,
-    // so when the service is not up yet the pending flag lets the attach
-    // listener run it the moment the binder lands
+    // drives the scan state through the link's async bind: when the
+    // service is not up yet the pending flag lets the attach listener
+    // run it the moment the binder lands. Every request is explicit:
+    // requested now, active only when the service confirms it.
     public void ctrlScan(final boolean on) {
-        if (!ctrlLink.bound()) {
-            pendingScan = on;
-            if (on) work.post(new Runnable() {
-                @Override public void run() {
-                    ctrlLink.attach(ctrlListener);
-                }
-            });
+        if (on) {
+            if (ctrlScanReq || ctrlScanActive) return;
+            ctrlScanReq = true;
+            ctrlScanActive = false;
+            ctrlCancelled = false;
+            ctrlTimedOut = false;
+            ctrlErr = 0;
+            ctrlPollErr = 0;
+            armCtrlScanTimeout();
+            if (ctrlLink.bound()) {
+                pendingScan = false;
+                refreshCtrlPhases();
+                bump();
+                work.post(new Runnable() {
+                    @Override public void run() {
+                        ctrlLink.setPairing(true);
+                    }
+                });
+            } else {
+                pendingScan = true;
+                refreshCtrlPhases();
+                bump();
+                work.post(new Runnable() {
+                    @Override public void run() {
+                        ctrlLink.attach(ctrlListener);
+                    }
+                });
+            }
             return;
         }
-        if (ctrlScanning != on) toggleScan();
+        if (!ctrlScanReq && !ctrlScanActive) return;
+        ctrlScanReq = false;
+        ctrlScanActive = false;
+        ctrlCancelled = true;
+        ctrlTimedOut = false;
+        ctrlErr = 0;
+        ctrlPollErr = 0;
+        pendingScan = false;
+        main.removeCallbacks(ctrlScanTimeout);
+        refreshCtrlPhases();
+        bump();
+        work.post(new Runnable() {
+            @Override public void run() { ctrlLink.setPairing(false); }
+        });
     }
 
     public void ctrlTransact(int code, int arg) {
@@ -890,6 +1141,15 @@ public class SettingsState {
     }
 
     public void unbindAll() {
+        ctrlScanReq = false;
+        ctrlScanActive = false;
+        ctrlCancelled = false;
+        ctrlTimedOut = false;
+        ctrlErr = 0;
+        ctrlPollErr = 0;
+        pendingScan = false;
+        main.removeCallbacks(ctrlScanTimeout);
+        refreshCtrlPhases();
         ctrlLink.unbindAll();
         bump();
     }

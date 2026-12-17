@@ -11,7 +11,19 @@ import android.content.Context;
  * silently does nothing.
  */
 interface CtrlService {
-    interface Listener { void onChange(); }
+    // link lifecycle events the listener receives in addition to the
+    // generic onChange(): binder bound/down, callback thread ready, a
+    // failed operation and the service's own callback pushes
+    int EV_BOUND = 1, EV_DOWN = 2, EV_FAIL = 3, EV_READY = 4;
+    int EV_CB_CONNECT = 5, EV_CB_STATUS = 6, EV_CB_UNBIND = 7,
+            EV_CB_THREAD = 8;
+
+    interface Listener {
+        void onChange();
+        // event is one of EV_*; a/b carry the callback or error code.
+        // Runs on the main thread, like onChange().
+        default void onLinkEvent(int event, int a, int b) {}
+    }
 
     static CtrlService detect(Context ctx) {
         CtrlService s = CvLink.probe(ctx);
@@ -23,7 +35,13 @@ interface CtrlService {
     void attach(Listener l);
     void detach();
     boolean bound();
-    void poll(SettingsState.CtrlSlot[] slots);
+    // true once the service's callback/SPI worker has pushed at least
+    // one frame after this bind
+    default boolean ready() { return false; }
+    // reads the live link fields into slots; returns 0 on success or
+    // the failed transaction code (a failed read must not look like a
+    // disconnected controller)
+    int poll(SettingsState.CtrlSlot[] slots);
     void setPairing(boolean on);
     void unbindAll();
     void poke();

@@ -499,6 +499,100 @@ void testSet() {
                    &idx, &aux) == SZONE_ROW);
     }
 
+    // ---- zoneCtrlScanPill
+    {
+    SetOverlay ov;
+    SetSnap snap;
+    rowsFor(SEC_CTRL, snap, &ov);
+    int idx, aux;
+    float rx, ry, hw, hh;
+    setRowRect(ov, 0, &rx, &ry, &hw, &hh);   // controllers scan header
+    CHECK(setZoneAt(ov, (rx + hw - 0.02f) / kSetHW, ry / kSetHH,
+                   &idx, &aux) == SZONE_SCAN);
+    CHECK(idx == 0);
+    CHECK(setZoneAt(ov, (setScanPillL() + 0.005f) / kSetHW, ry / kSetHH,
+                   &idx, &aux) == SZONE_SCAN);
+    CHECK(setZoneAt(ov, (setScanPillL() - 0.005f) / kSetHW, ry / kSetHH,
+                   &idx, &aux) == SZONE_ROW);
+    }
+
+    // ---- ctrlPhaseStrings
+    {
+    CHECK(UISET_SPACE == 127 && UISET_COUNT == 128);
+    SetSnap s;
+    // no bind yet: both header and slots say binding, never pairing
+    CHECK(setCtrlHeaderStr(s) == UISET_CTRL_BINDING);
+    CHECK(setCtrlSlotStr(s, 0) == UISET_CTRL_BINDING);
+    // bound but the callback/SPI worker is not up yet: still binding,
+    // never a false "ready"
+    s.flags = SFL_CTRL_BOUND;
+    CHECK(setCtrlHeaderStr(s) == UISET_CTRL_BINDING);
+    CHECK(setCtrlSlotStr(s, 1) == UISET_CTRL_BINDING);
+    // bound and ready, idle
+    s.flags |= SFL_CTRL_READY;
+    CHECK(setCtrlHeaderStr(s) == UISET_CTRL_READY);
+    CHECK(setCtrlSlotStr(s, 1) == UISET_DISCONNECTED);
+    // requested vs service-confirmed active scan are distinct
+    s.flags |= SFL_CTRL_SCAN;
+    CHECK(setCtrlHeaderStr(s) == UISET_SCAN_WAIT);
+    CHECK(setCtrlSlotStr(s, 0) == UISET_SCAN_WAIT);
+    s.flags |= SFL_CTRL_ACTIVE;
+    CHECK(setCtrlHeaderStr(s) == UISET_SCAN_CTRL);
+    CHECK(setCtrlSlotStr(s, 0) == UISET_SCAN_CTRL);
+    // binding/not-ready wins over any stale scan flag, and a failure is
+    // shown even when the binder never bound at all
+    s.flags = SFL_CTRL_BOUND | SFL_CTRL_SCAN;
+    CHECK(setCtrlHeaderStr(s) == UISET_CTRL_BINDING);
+    CHECK(setCtrlSlotStr(s, 0) == UISET_CTRL_BINDING);
+    s.flags = SFL_CTRL_FAILED;
+    CHECK(setCtrlHeaderStr(s) == UISET_CTRL_FAILED);
+    CHECK(setCtrlSlotStr(s, 0) == UISET_CTRL_FAILED);
+    // failure, timeout and cancel each have their own state
+    s.flags = SFL_CTRL_BOUND | SFL_CTRL_READY | SFL_CTRL_FAILED;
+    CHECK(setCtrlHeaderStr(s) == UISET_CTRL_FAILED);
+    CHECK(setCtrlSlotStr(s, 0) == UISET_CTRL_FAILED);
+    s.flags = SFL_CTRL_BOUND | SFL_CTRL_READY | SFL_CTRL_TIMEOUT;
+    CHECK(setCtrlHeaderStr(s) == UISET_SCAN_TIMEOUT);
+    CHECK(setCtrlSlotStr(s, 0) == UISET_SCAN_TIMEOUT);
+    s.flags = SFL_CTRL_BOUND | SFL_CTRL_READY | SFL_CTRL_CANCELLED;
+    CHECK(setCtrlHeaderStr(s) == UISET_SCAN_CANCELLED);
+    CHECK(setCtrlSlotStr(s, 0) == UISET_SCAN_CANCELLED);
+    // explicit slot phases
+    SetSnap c;
+    c.flags = SFL_CTRL_BOUND | SFL_CTRL_READY;
+    c.ctrl[0].phase = SCP_CONNECTED;
+    CHECK(setCtrlSlotStr(c, 0) == UISET_CONNECTED);
+    c.ctrl[0].phase = SCP_INPUT;
+    CHECK(setCtrlSlotStr(c, 0) == UISET_CTRL_INPUT);
+    c.ctrl[0].phase = SCP_SCAN_REQ;
+    CHECK(setCtrlSlotStr(c, 0) == UISET_SCAN_WAIT);
+    c.ctrl[0].phase = SCP_SCANNING;
+    CHECK(setCtrlSlotStr(c, 0) == UISET_SCAN_CTRL);
+    c.ctrl[0].phase = SCP_DETECTED;
+    CHECK(setCtrlSlotStr(c, 0) == UISET_CTRL_DETECTED);
+    c.ctrl[0].phase = SCP_CANCELLED;
+    CHECK(setCtrlSlotStr(c, 0) == UISET_SCAN_CANCELLED);
+    c.ctrl[0].phase = SCP_TIMEOUT;
+    CHECK(setCtrlSlotStr(c, 0) == UISET_SCAN_TIMEOUT);
+    c.ctrl[0].phase = SCP_STARTING;
+    CHECK(setCtrlSlotStr(c, 0) == UISET_CTRL_BINDING);
+    c.ctrl[0].phase = SCP_FAILED;
+    CHECK(setCtrlSlotStr(c, 0) == UISET_CTRL_FAILED);
+    // legacy raw-state snapshot still reads as connected; raw 2 does
+    // not fabricate "pairing" without a phase
+    c.ctrl[0].phase = SCP_IDLE;
+    c.ctrl[0].state = 1;
+    CHECK(setCtrlSlotStr(c, 0) == UISET_CONNECTED);
+    c.ctrl[0].state = 2;
+    CHECK(setCtrlSlotStr(c, 0) == UISET_DISCONNECTED);
+    CHECK(setCtrlSlotStr(c, -1) == UISET_DISCONNECTED);
+    CHECK(setCtrlSlotStr(c, 2) == UISET_DISCONNECTED);
+    // a connected slot stays connected while a scan is open
+    c.ctrl[0].state = 1;
+    c.flags |= SFL_CTRL_SCAN | SFL_CTRL_ACTIVE;
+    CHECK(setCtrlSlotStr(c, 0) == UISET_CONNECTED);
+    }
+
     // ---- zoneModal
     {
     SetOverlay ov;

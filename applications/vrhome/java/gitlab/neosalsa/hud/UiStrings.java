@@ -23,9 +23,9 @@ public class UiStrings {
     // the settings card's block follows the quick panel's; slot order
     // matches src/set/item.h's UiSetStr
     public static final int SET_TITLE = QS_LABEL0 + 13;
-    // the library's block trails the settings card's (120 set_* slots);
+    // the library's block trails the settings card's (128 set_* slots);
     // slot order matches src/grid/item.h's UiLibStr
-    public static final int LIB_ALL = SET_TITLE + 120;
+    public static final int LIB_ALL = SET_TITLE + 128;
     public static final int LIB_NEW = LIB_ALL + 1;
     public static final int LIB_PIN = LIB_ALL + 2;
     public static final int LIB_UNPIN = LIB_ALL + 3;
@@ -179,6 +179,14 @@ public class UiStrings {
             ctx.getString(R.string.set_v_ime_active),
             ctx.getString(R.string.set_v_batt_fmt),
             ctx.getString(R.string.set_v_ctrl_chg),
+            ctx.getString(R.string.set_v_ctrl_binding),
+            ctx.getString(R.string.set_v_ctrl_ready),
+            ctx.getString(R.string.set_v_scan_wait),
+            ctx.getString(R.string.set_v_ctrl_detected),
+            ctx.getString(R.string.set_v_ctrl_input),
+            ctx.getString(R.string.set_v_ctrl_failed),
+            ctx.getString(R.string.set_v_scan_cancelled),
+            ctx.getString(R.string.set_v_scan_timeout),
             ctx.getString(R.string.set_v_space),
             ctx.getString(R.string.lib_all),
             ctx.getString(R.string.lib_new_group),

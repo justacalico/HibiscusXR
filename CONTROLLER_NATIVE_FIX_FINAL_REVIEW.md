@@ -12,6 +12,30 @@ rewrites were performed during the review. The changes are limited to the two
 CVService thread-wrapper rows, the matching audit tool/table, the audit
 documentation, and this review file.
 
+## Follow-up publication provenance (2026-12-20)
+
+This section records the follow-up publication branch. The original review
+metadata above (`Branch: fix/controller-pairing-regression`, base
+`30703439978d5062f1a7b2ced11cc45ab8a26623`, pre-commit HEAD
+`de2bf2b3225cf71023f84c2a1a4a6a14fdc8697c`) and the ancestry table in
+section 5 are historical details of the original implementation commit
+`7c02814`; they are preserved unchanged below.
+
+| Item | Value |
+| --- | --- |
+| Follow-up branch | `fix/cvservice-wrapper-r4` |
+| Follow-up base (`origin/main`) | `ae63b413d8d8c09e7855ba39d40fa05e8887a057` (`prealpha-v2026.12.17-r35`) |
+| Original implementation commit | `7c02814b320712d6744234844519fcd8971d27ac` (parent `de2bf2b3225cf71023f84c2a1a4a6a14fdc8697c`, branch `fix/controller-pairing-regression`) |
+| Cherry-picked commit | `5488f8efad8c4d47bbeff5fdb13a5240191f1d5a` (`git cherry-pick -x 7c02814...`, parent `ae63b413d8d8c09e7855ba39d40fa05e8887a057`) |
+| Merge base with `origin/main` | `ae63b413d8d8c09e7855ba39d40fa05e8887a057` |
+| !279 commits already upstream | `ab48a15`, `50daca1`, `de2bf2b` are ancestors of `origin/main` via merge `0731260fbde34707382d2757e9efca903664ea65`; this branch does not re-apply them |
+| Publication state | Local only; not pushed, no MR created, existing fork untouched |
+
+The cherry-pick applied cleanly with no conflicts and no rebase. This
+provenance section was added by a subsequent documentation commit on
+`fix/cvservice-wrapper-r4`; the cherry-picked commit and the original
+implementation commit remain unchanged.
+
 ## 1. Patch-length discrepancy resolution
 
 The earlier description of the new rows as "7-byte rows" was a counting error

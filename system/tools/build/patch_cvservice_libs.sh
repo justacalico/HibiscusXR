@@ -13,6 +13,23 @@
 #                                     its error path and keeps defaults
 #   0x4ba3e  bl UpdateCustomInfoFromVRService -> nop nop   inside
 #                                     psmvr_InitConfigs
+#   0x78b4a  mov ip,r4; pop.w {r4..r8,lr}; bx ip
+#         -> blx r4; pop.w {r4..r8,lr}; bx lr
+#   0x78b96  same replacement in SetThreadAffinity
+#                                     Both wrappers tail-call BpPvrService
+#                                     methods that build a Parcel. The prebuilt
+#                                     libpvrserviceclient.so was compiled for a
+#                                     0x34-byte Parcel, while the runtime
+#                                     libbinder Parcel is >=0x3c bytes and its
+#                                     ctor zeroes [this+0x38], overlapping the
+#                                     BpPvrService saved-r4 slot. The callee
+#                                     therefore returns r4=0; the old tail call
+#                                     returned straight into
+#                                     emSpiSensorThreadMain with r4=0, which
+#                                     faults at 0x3dcca (ldr r3,[r4,r3], fault
+#                                     0xfffffd20). Calling blx r4 before the
+#                                     wrapper pops its saved registers keeps the
+#                                     caller's r4 intact across the callee.
 #
 # libCVController.so
 #   0x3b800  blx r3 -> nop            dead call through g_IMUsetEnable
@@ -44,7 +61,9 @@
 # check true and branches to the epilogue at 0x3e870 before the worker
 # loop, so the controller pairing/input thread never runs. Those rows were
 # never in the R13 baseline; !276 removed them and !278 re-added them with
-# stale comments. See research/ctrl-6dof/T04a-cvservice-patch-audit.md.
+# stale comments. The live 0x3dcca r4=0 crash is fixed at its source by the
+# 0x78b4a/0x78b96 wrapper rows, not by changing 0x3dcca/0x3dccc. See
+# research/ctrl-6dof/T04a-cvservice-patch-audit.md.
 #
 # Usage: patch_cvservice_libs.sh [libdir]
 #   libdir defaults to pvr_applibs/CVService/lib/arm, the dir 144_stage_full.sh
@@ -70,6 +89,8 @@ PATCHES=(
   "libCVController.so|260192|98 47|00 bf"
   "libCVController.so|600745|01|00"
   "libPvr_UnitySDKCV.so|309822|ff f7 d7 f8|00 bf 00 bf"
+  "libPvr_UnitySDKCV.so|494410|a4 46 bd e8 f0 41 60 47|a0 47 bd e8 f0 41 70 47"
+  "libPvr_UnitySDKCV.so|494486|a4 46 bd e8 f0 41 60 47|a0 47 bd e8 f0 41 70 47"
 )
 LIBS=(libCVController.so libPvr_UnitySDKCV.so)
 
@@ -102,7 +123,7 @@ stock_meta() {
   libCVController.so)
     echo "602396 dc16ea60c8e8c7812975dcdbe8b6c5b6c334ff5a1b9f14f139b2e3b00adcfef3 958059eead0352f99e08ea5e7ce58cf6c81b1dff2c2fb3e4306f9de5affa4ad9 a85dfb5d616b80d9cbb10a711a545cb74662d2fb" ;;
   libPvr_UnitySDKCV.so)
-    echo "1070372 261d46e39e707fc010d051b5cb6eee9f708406d6e862e660deb2fb9f70747b25 bb150a1c700a07392bda0c2e2ad8764a54de284c33566691b2598009646c6bbd 6ed98a9dd7147d19f17feb4c12a2212cb652eb31" ;;
+    echo "1070372 261d46e39e707fc010d051b5cb6eee9f708406d6e862e660deb2fb9f70747b25 c9fce3e9706b7f1bb34de65385642bf13bc2300d2f7b6543bfc7948da52b4efc 6ed98a9dd7147d19f17feb4c12a2212cb652eb31" ;;
   *)
     fatal "unknown library $1" ;;
   esac

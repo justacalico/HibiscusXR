@@ -24,6 +24,8 @@ PATCHES = [
     ("libCVController.so", 260192, "98 47", "00 bf", "code"),
     ("libCVController.so", 600745, "01", "00", "data"),
     ("libPvr_UnitySDKCV.so", 309822, "ff f7 d7 f8", "00 bf 00 bf", "code"),
+    ("libPvr_UnitySDKCV.so", 494410, "a4 46 bd e8 f0 41 60 47", "a0 47 bd e8 f0 41 70 47", "code"),
+    ("libPvr_UnitySDKCV.so", 494486, "a4 46 bd e8 f0 41 60 47", "a0 47 bd e8 f0 41 70 47", "code"),
 ]
 
 # These rows disabled emSpiSensorThreadMain's loop and are intentionally absent.

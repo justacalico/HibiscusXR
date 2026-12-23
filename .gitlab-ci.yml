@@ -192,6 +192,7 @@ github-dispatch:
 
 github-release-sync:
   stage: release
+  resource_group: os-release
   image: alpine:3.20
   rules:
     - if: $CI_PIPELINE_SOURCE == "web" && "$[[ inputs.build_android ]]" == "true" && ("$[[ inputs.release_and_publish ]]" == "true" || "$[[ inputs.build_prealpha_debug_builds ]]" == "true")
@@ -310,6 +311,93 @@ os-changelog-mr:
     - git config user.email "ci@gitlab.com"
   script:
     - bash system/dist/scripts/mr-changelog.sh
+
+# A merged MR carrying the explicit neo2-release label starts the existing
+# Android alpha release pipeline. A Generic Package Registry marker avoids
+# launching the same downstream pipeline again when this job is retried.
+os-auto-alpha-release:
+  stage: build
+  image: alpine:3.20
+  resource_group: neo2-auto-alpha-release
+  interruptible: false
+  before_script:
+    - apk add --no-cache curl jq
+  script:
+    - |
+      set -eu
+      MRS=$(curl --fail --silent --show-error \
+        --header "JOB-TOKEN: $CI_JOB_TOKEN" \
+        "$CI_API_V4_URL/projects/$CI_PROJECT_ID/repository/commits/$CI_COMMIT_SHA/merge_requests")
+      printf '%s' "$MRS" | jq -e 'type == "array"' >/dev/null || {
+        echo "GitLab returned an unexpected merge-request response" >&2
+        exit 1
+      }
+      MATCHING_MRS=$(printf '%s' "$MRS" | jq '[.[] | select(.state == "merged") | select((.labels // []) | index("neo2-release") != null)] | length')
+      if [ "$MATCHING_MRS" -eq 0 ]; then
+        echo "No merged MR labeled neo2-release for this commit; no release pipeline started."
+        exit 0
+      fi
+
+      # The package version is the commit SHA, so each qualifying merge has
+      # one tiny, durable trigger marker in the Generic Package Registry.
+      PACKAGES=$(curl --fail --silent --show-error \
+        --header "JOB-TOKEN: $CI_JOB_TOKEN" \
+        "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages?package_type=generic&package_name=hbxr-release-trigger-state&package_version=$CI_COMMIT_SHA&per_page=100")
+      printf '%s' "$PACKAGES" | jq -e 'type == "array"' >/dev/null || {
+        echo "GitLab returned an unexpected package-list response" >&2
+        exit 1
+      }
+      PACKAGE_ID=$(printf '%s' "$PACKAGES" | jq -r --arg sha "$CI_COMMIT_SHA" '.[] | select(.name == "hbxr-release-trigger-state" and .version == $sha) | .id' | head -n 1)
+      if [ -n "$PACKAGE_ID" ]; then
+        FILES=$(curl --fail --silent --show-error \
+          --header "JOB-TOKEN: $CI_JOB_TOKEN" \
+          "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/$PACKAGE_ID/package_files?per_page=100")
+        printf '%s' "$FILES" | jq -e 'type == "array"' >/dev/null || {
+          echo "GitLab returned an unexpected package-file response" >&2
+          exit 1
+        }
+        if printf '%s' "$FILES" | jq -e 'any(.[]; .file_name == "triggered.json")' >/dev/null; then
+          echo "An Android alpha pipeline was already triggered for $CI_COMMIT_SHA; skipping duplicate."
+          exit 0
+        fi
+      fi
+
+      if [ -z "${GITLAB_PIPELINE_TRIGGER_TOKEN:-}" ]; then
+        echo "GITLAB_PIPELINE_TRIGGER_TOKEN is required for a labeled Neo 2 release MR." >&2
+        exit 1
+      fi
+      # GitLab's trigger API accepts typed pipeline inputs in a JSON body.
+      # Keep token/ref in the query as documented; encode them to avoid URL parsing issues.
+      TRIGGER_QUERY=$(jq -rn \
+        --arg token "$GITLAB_PIPELINE_TRIGGER_TOKEN" \
+        --arg ref "$CI_DEFAULT_BRANCH" \
+        '"token=\($token|@uri)&ref=\($ref|@uri)"')
+      TRIGGER_PAYLOAD=$(jq -cn '{
+        variables: {CHANNEL: "alpha"},
+        inputs: {
+          release_and_publish: true,
+          build_prealpha_debug_builds: false,
+          build_android: true
+        }
+      }')
+      RESPONSE=$(curl --fail --silent --show-error --request POST \
+        --header "Content-Type: application/json" \
+        --data "$TRIGGER_PAYLOAD" \
+        "$CI_API_V4_URL/projects/$CI_PROJECT_ID/trigger/pipeline?$TRIGGER_QUERY")
+      PIPELINE_URL=$(printf '%s' "$RESPONSE" | jq -r '.web_url // empty')
+      if [ -z "$PIPELINE_URL" ]; then
+        echo "GitLab did not return a URL for the triggered release pipeline." >&2
+        exit 1
+      fi
+      printf '{"commit_sha":"%s","pipeline_url":"%s"}\n' "$CI_COMMIT_SHA" "$PIPELINE_URL" > triggered.json
+      MARKER_URL="$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/hbxr-release-trigger-state/$CI_COMMIT_SHA/triggered.json"
+      if curl --fail --silent --show-error --header "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file triggered.json "$MARKER_URL" >/dev/null; then
+        echo "Started the official Neo 2 alpha release pipeline: $PIPELINE_URL"
+      else
+        echo "WARNING: pipeline started, but the retry-protection marker could not be saved. Check downstream pipelines before retrying this job." >&2
+      fi
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 
 # -------------------------------------------------------------- apps -------
 

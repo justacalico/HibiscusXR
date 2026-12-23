@@ -12,3 +12,5 @@ turnip/build/
 *.tar.gz
 __pycache__/
 out/
+
+deps/

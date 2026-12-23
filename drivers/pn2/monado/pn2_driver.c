@@ -10,6 +10,7 @@
 #include "hsvr_kit.h"
 #include "pn2_hmd.h"
 #include "pn2_ctrl.h"
+#include "pn2_hand.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -57,9 +58,18 @@ pn2_ctrl_for(int index)
 	return pn2_ctrl_create(index);
 }
 
+static struct xrt_device *
+pn2_hand_for(struct xrt_pose *out_head_in_tracker)
+{
+	*out_head_in_tracker = (struct xrt_pose)XRT_POSE_IDENTITY;
+	pn2_hand_cam_in_imu(out_head_in_tracker);
+	return pn2_hand_create();
+}
+
 const struct hsvr_driver hsvr_drv_pn2 = {
     .name = "pn2",
     .probe = pn2_probe,
     .create_hmd = pn2_hmd_create,
     .create_controller = pn2_ctrl_for,
+    .create_hand_tracker = pn2_hand_for,
 };

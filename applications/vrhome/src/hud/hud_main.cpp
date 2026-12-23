@@ -29,6 +29,7 @@
 #include "../input/input.h"
 #include "../input/ctrl.h"
 #include "../input/ctrl_debug.h"
+#include "../input/hand.h"
 #include "../kbd/kbd.h"
 #include "../math/head.h"
 #include "../panels/layout.h"
@@ -191,6 +192,7 @@ static void hudFrame(HudEngine* e) {
 
     ctrlTick(e, head, sensRoll, worldX, propF("debug.vrhome.roll", kRoll),
              now);
+    handTick(e, head, now);
 
     runDebugHooks(e);
 

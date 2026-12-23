@@ -1,0 +1,18 @@
+service pn2_handsvc /system/bin/pn2_handsvc
+    class main
+    user system
+    group system camera graphics sdcard_rw
+    seclabel u:r:shell:s0
+    disabled
+
+on property:persist.hibiscus.dof=6dof && property:sys.boot_completed=1
+    start pn2_handsvc
+
+on property:persist.hibiscus.dof=3dof
+    stop pn2_handsvc
+
+on property:persist.pn2.dof=6dof && property:sys.boot_completed=1
+    start pn2_handsvc
+
+on property:persist.pn2.dof=3dof
+    stop pn2_handsvc

@@ -25,6 +25,7 @@
 #include "../set/layout.h"
 #include "../render/chrome.h"
 #include "../render/ctrl_render.h"
+#include "../render/hand_render.h"
 #include "../sysmsg/layout.h"
 #include "../sysmsg/sysmsg.h"
 
@@ -96,6 +97,7 @@ void drawDashScene(Engine* e, const Mat4& vp) {
                                       h->shelf.empty() ? kDockBarH * 0.5f
                                                        : shelfTop()));
     drawControllers(h, vp);
+    drawHands(h, vp);
     drawCursor(h, vp);
     drawHoldRing(h);
 }

@@ -73,10 +73,12 @@ HUD_SRCS := src/hud/hud_main.cpp src/hud/dash.cpp src/hud/debug_hooks.cpp \
             src/bridge/bridge.cpp src/bridge/core.cpp \
             src/input/input.cpp src/input/keys.cpp \
             src/input/input_state.cpp src/input/aim.cpp src/input/ctrl.cpp \
-            src/input/ctrl_debug.cpp src/input/pick.cpp
+            src/input/ctrl_debug.cpp src/input/pick.cpp \
+            src/input/hand.cpp src/input/hand_pose.cpp \
+            src/render/hand_render.cpp
 
 # pure C, shared verbatim with the device monado driver
-HUD_CSRCS := src/input/ctrl_state.c
+HUD_CSRCS := src/input/ctrl_state.c src/input/hand_state.c
 
 ENV_OBJS := $(patsubst src/%.cpp,$(OUT)/obj/%.o,$(SHARED_SRCS) $(ENV_SRCS))
 HUD_OBJS := $(patsubst src/%.cpp,$(OUT)/obj/%.o,$(SHARED_SRCS) $(HUD_SRCS)) \
@@ -108,6 +110,7 @@ HOST_SRCS := src/common/palette.cpp src/math/mat4.cpp src/math/head.cpp \
              src/notif/layout.cpp src/sysmsg/layout.cpp \
              src/input/input_state.cpp \
              src/input/aim.cpp src/render/mesh.cpp src/input/ctrl_state.c \
+             src/input/hand_state.c src/input/hand_pose.cpp \
              src/input/pick.cpp src/quick/layout.cpp src/set/layout.cpp \
              src/input/ctrl_debug.cpp src/env/envmap.cpp src/env/zipfile.cpp \
              src/mcp/json.cpp src/mcp/enc.cpp src/mcp/server.cpp \
@@ -132,6 +135,7 @@ DESKTOP_SRCS := src/desktop/preview.cpp src/desktop/harness.cpp \
                 src/render/chrome.cpp src/render/ctrl_render.cpp \
                 src/render/icons.cpp src/render/iconatlas.cpp \
                 src/render/scene_geo.cpp src/render/mesh.cpp \
+                src/render/hand_render.cpp src/input/hand_pose.cpp \
                 src/panels/panels.cpp src/panels/layout.cpp \
                 src/anim/anim.cpp src/pill/pill.cpp \
                 src/grid/grid.cpp src/grid/layout.cpp \

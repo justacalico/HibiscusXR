@@ -65,6 +65,23 @@ def main():
           "95 checks, 0 failure(s)" in unit_run.stdout,
           "pure decoder tests", unit_run.stdout + unit_run.stderr if unit_run else "")
 
+    calib = BUILD / "test_pn2_calib"
+    calib.unlink(missing_ok=True)
+    calib_build = run([cc, *base_flags,
+                       f"-I{ROOT / 'drivers' / 'pn2' / 'monado'}",
+                       str(DIAG / "tests" / "test_pn2_calib.c"),
+                       str(ROOT / "drivers" / "pn2" / "monado" / "pn2_calib.c"),
+                       "-lm", "-o", str(calib)])
+    check(calib_build.returncode == 0, "calibration parser compile", calib_build.stderr)
+    calib_run = run([str(calib)]) if calib.exists() else None
+    check(calib_run is not None and calib_run.returncode == 0 and
+          "0 failure(s)" in calib_run.stdout,
+          "calibration parser tests", calib_run.stdout + calib_run.stderr if calib_run else "")
+    real_run = run([str(calib), str(ROOT / "system" / "persist_calib" / "camera" / "device_calibration.xml")]) if calib.exists() else None
+    check(real_run is not None and real_run.returncode == 0 and
+          "0 failure(s)" in real_run.stdout,
+          "factory calibration parse", real_run.stdout + real_run.stderr if real_run else "")
+
     diag_build = run([cc, *base_flags, str(DIAG / "pn2_ctrl_diag.c"),
                       str(CTRL / "ctrl_state.c"), "-o", str(diag),
                       "-pthread", "-lm"])

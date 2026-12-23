@@ -37,6 +37,9 @@ void testPick();
 void testDesktop();
 void testIcons();
 void testVr();
+void testHand();
+void testHandPose();
+void testHandFrame();
 
 int main() {
     testMat4();
@@ -74,6 +77,9 @@ int main() {
     testMcp();
     testPick();
     testDesktop();
+    testHand();
+    testHandPose();
+    testHandFrame();
     printf("%d checks, %d failures\n", gChecks, gFails);
     return gFails ? 1 : 0;
 }

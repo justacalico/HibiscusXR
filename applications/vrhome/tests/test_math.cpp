@@ -37,6 +37,14 @@ void testMat4() {
     checkEqual(multiply(rotZ(30.0f), rotZ(-30.0f)), I);
     checkEqual(multiply(rotX(25.0f), rotX(-25.0f)), I);
 
+    {
+        Mat4 pose = multiply(rotY(37.0f), rotX(-18.0f));
+        pose.m[12] = 0.4f; pose.m[13] = -0.2f; pose.m[14] = 1.7f;
+        Mat4 inv = invertRigid(pose);
+        checkEqual(multiply(inv, pose), I, 1e-4f);
+        checkEqual(multiply(pose, inv), I, 1e-4f);
+    }
+
     // rotZ 90: +x -> +y (column 0 holds the transformed basis vector)
     Mat4 z90 = rotZ(90.0f);
     CHECK_F(z90.m[0], 0.0f, 1e-5f);

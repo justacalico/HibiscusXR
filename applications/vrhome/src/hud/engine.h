@@ -12,6 +12,8 @@
 #include "../kbd/kbd.h"
 #include "../common/config.h"
 #include "../input/ctrl_state.h"
+#include "../input/hand_state.h"
+#include "../input/hand_pose.h"
 #include "../input/input_state.h"
 #include "../shell/backend.h"
 
@@ -227,6 +229,13 @@ struct HudEngine : Engine {
     GLuint ctrlVbo[2] = {0, 0};  // loaded meshes, one per hand
     int ctrlVerts[2] = {0, 0};
     GLuint ctrlBeamVbo = 0;      // rewritten every frame the beam shows
+
+    hand_share handMem;
+    bool handOpen = false;
+    bool handLogged = false;
+    long long handRetryMs = 0;
+    HandFrame hands;
+    GLuint handVbo = 0;
 
     bool confirmHeld = false;
     bool moveHeld = false;       // confirm held on a drag handle

@@ -28,6 +28,11 @@
       ],
       "inject": [
         {
+          "run": "scripts/handsvc.sh",
+          "log": "410_pn2_handsvc.txt",
+          "marker": "PN2 HANDSVC OK"
+        },
+        {
           "run": "tools/build/300_img_dsp.sh",
           "log": "300_img_dsp.txt",
           "marker": "DSP STACK ADDED OK"

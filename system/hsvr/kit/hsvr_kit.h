@@ -40,7 +40,7 @@ extern "C" {
  */
 struct hsvr_driver
 {
-	//! Directory name under drivers/, e.g. "pn2".
+	//! Directory name under drivers/.
 	const char *name;
 
 	/*!
@@ -61,6 +61,13 @@ struct hsvr_driver
 	 * has no more controllers - may be NULL itself for HMD-only drivers.
 	 */
 	struct xrt_device *(*create_controller)(int index);
+
+	/*!
+	 * Create an optional hand tracker and report the head pose in its
+	 * tracking space through @p out_head_in_tracker. NULL means the driver
+	 * has no hand tracking device.
+	 */
+	struct xrt_device *(*create_hand_tracker)(struct xrt_pose *out_head_in_tracker);
 };
 
 /*!

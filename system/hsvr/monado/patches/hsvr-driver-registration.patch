@@ -19,10 +19,10 @@ index c4c06a0..ca2117b 100644
  	"ILLIXR"
  	"NS"
 diff --git i/src/xrt/drivers/CMakeLists.txt w/src/xrt/drivers/CMakeLists.txt
-index 5ec9910..7fd3012 100644
+index 5ec9910..8f5cec2 100644
 --- i/src/xrt/drivers/CMakeLists.txt
 +++ w/src/xrt/drivers/CMakeLists.txt
-@@ -526,6 +526,26 @@ if(XRT_BUILD_DRIVER_ANDROID)
+@@ -526,6 +526,52 @@ if(XRT_BUILD_DRIVER_ANDROID)
  	list(APPEND ENABLED_DRIVERS android)
  endif()
  
@@ -37,6 +37,7 @@ index 5ec9910..7fd3012 100644
 +		drv_hsvr
 +		PRIVATE
 +			xrt-interfaces
++			drv_multi
 +			aux_util
 +			aux_os
 +			aux_math
@@ -44,6 +45,31 @@ index 5ec9910..7fd3012 100644
 +			${CMAKE_DL_LIBS}
 +	)
 +	list(APPEND ENABLED_HEADSET_DRIVERS hsvr)
++
++	if(XRT_MODULE_MERCURY_HANDTRACKING)
++		file(GLOB HSVR_SVC_DIRS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/hsvr/handsvc hsvr/handsvc/*)
++		foreach(HSVR_SVC ${HSVR_SVC_DIRS})
++			set(HSVR_SVC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/hsvr/handsvc/${HSVR_SVC})
++			if(IS_DIRECTORY ${HSVR_SVC_DIR})
++				file(GLOB HSVR_SVC_SOURCES hsvr/handsvc/${HSVR_SVC}/*.c hsvr/handsvc/${HSVR_SVC}/*.h)
++				add_executable(${HSVR_SVC}_handsvc ${HSVR_SVC_SOURCES})
++				target_include_directories(${HSVR_SVC}_handsvc PRIVATE ${HSVR_SVC_DIR})
++				target_link_libraries(
++					${HSVR_SVC}_handsvc
++					PRIVATE
++						xrt-interfaces
++						tracking-includes
++						aux_math
++						aux_os
++						aux_util
++						aux_onnx
++						t_ht_mercury
++						t_ht_mercury_includes
++						${CMAKE_DL_LIBS}
++				)
++			endif()
++		endforeach()
++	endif()
 +endif()
 +
  if(XRT_BUILD_DRIVER_ILLIXR)
@@ -65,7 +91,7 @@ index f3f46c9..3296d32 100644
  	target_link_libraries(target_lists PRIVATE drv_illixr)
  endif()
 diff --git i/src/xrt/targets/common/target_lists.c w/src/xrt/targets/common/target_lists.c
-index 78efb9b..de3a648 100644
+index 78efb9b..ceb3243 100644
 --- i/src/xrt/targets/common/target_lists.c
 +++ w/src/xrt/targets/common/target_lists.c
 @@ -68,6 +68,10 @@
@@ -79,7 +105,7 @@ index 78efb9b..de3a648 100644
  #ifdef XRT_BUILD_DRIVER_ILLIXR
  #include "illixr/illixr_interface.h"
  #endif
-@@ -247,6 +255,12 @@ xrt_auto_prober_create_func_t target_auto_list[] = {
+@@ -247,6 +251,12 @@ xrt_auto_prober_create_func_t target_auto_list[] = {
      oh_create_auto_prober,
  #endif
  

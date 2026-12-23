@@ -13,6 +13,8 @@
 #include "hsvr_interface.h"
 #include "hsvr_kit.h"
 
+#include "../multi_wrapper/multi.h"
+
 #include "util/u_misc.h"
 #include "util/u_debug.h"
 
@@ -138,6 +140,16 @@ hsvr_prober_autoprobe(struct xrt_auto_prober *xap,
 				break;
 			}
 			out_xdevs[n++] = c;
+		}
+	}
+	if (drv->create_hand_tracker != NULL && n < XRT_MAX_DEVICES_PER_PROBE) {
+		struct xrt_pose head_in_tracker = XRT_POSE_IDENTITY;
+		struct xrt_device *hand = drv->create_hand_tracker(&head_in_tracker);
+		if (hand != NULL) {
+			struct xrt_device *wrapped = multi_create_tracking_override(
+			    XRT_TRACKING_OVERRIDE_ATTACHED, hand, hmd,
+			    XRT_INPUT_GENERIC_HEAD_POSE, &head_in_tracker);
+			out_xdevs[n++] = wrapped != NULL ? wrapped : hand;
 		}
 	}
 	hsvr_prober_attach_controllers(out_xdevs, &n);

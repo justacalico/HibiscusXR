@@ -7,7 +7,7 @@ attribute vec3 aPos;
 attribute vec3 aCol;
 uniform mat4 uMVP;
 varying vec3 vCol;
-void main() { vCol = aCol; gl_Position = uMVP * vec4(aPos, 1.0); }
+void main() { vCol = aCol; gl_PointSize = 8.0; gl_Position = uMVP * vec4(aPos, 1.0); }
 )";
 
 const char* const kSceneFS = R"(

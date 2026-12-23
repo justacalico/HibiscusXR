@@ -17,6 +17,17 @@ Mat4 multiply(const Mat4& a, const Mat4& b) {
     return r;
 }
 
+Mat4 invertRigid(const Mat4& m) {
+    Mat4 r = identity();
+    for (int c = 0; c < 3; ++c)
+        for (int i = 0; i < 3; ++i)
+            r.m[c * 4 + i] = m.m[i * 4 + c];
+    for (int i = 0; i < 3; ++i)
+        r.m[12 + i] = -(r.m[i] * m.m[12] + r.m[4 + i] * m.m[13] +
+                        r.m[8 + i] * m.m[14]);
+    return r;
+}
+
 Mat4 perspective(float fovYDeg, float aspect, float zn, float zf) {
     Mat4 r{};
     const float f = 1.0f / tanf(fovYDeg * (float)M_PI / 360.0f);

@@ -9,6 +9,7 @@ linked line per MR no matter how many commits it carried.
 - [Update: File patch_cvservice_libs.sh](https://gitlab.com/neosalsa/HibiscusXR/-/merge_requests/278) (!278)
 - [fix(controller-pairing): restore controller worker loop and show explicit HUD pairing phases](https://gitlab.com/neosalsa/HibiscusXR/-/merge_requests/279) (!279)
 - [Fix Pico Neo 2 CVService thread-priority and affinity wrappers](https://gitlab.com/neosalsa/HibiscusXR/-/merge_requests/280) (!280)
+- [Add automated HibiscusXR release announcements](https://gitlab.com/neosalsa/HibiscusXR/-/merge_requests/282) (!282)
 
 ## [alpha-v2026.11.20-r31] - 2026-11-20
 - [dash: 自更新 goldens](https://gitlab.com/neosalsa/HibiscusXR/-/merge_requests/226) (!226)

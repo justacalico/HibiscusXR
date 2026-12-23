@@ -93,6 +93,9 @@ echo "$NOTES" > notes.md
     echo "- \`$n\` $d"
   done
 } >> notes.md
+# Ensure published release notes are English. English-only notes pass through unchanged.
+python3 system/dist/scripts/translate_release_notes.py --input notes.md --output notes.en.md
+mv notes.en.md notes.md
 
 # Uploads go to the package registry before the release exists - glab
 # release create would open the release first and upload one file at a
@@ -114,3 +117,11 @@ glab release create "$TAG" \
   --notes-file notes.md \
   --ref "$REF_SHA" \
   --assets-links "$LINKS"
+# The release now exists in GitLab; notify Discord. A Discord outage must not unpublish/fail the release.
+if ! python3 system/dist/scripts/notify_discord_release.py \
+  --tag "$TAG" \
+  --name "Hibiscus Linux $TAG" \
+  --release-url "$CI_PROJECT_URL/-/releases/$TAG" \
+  --notes-file notes.md; then
+  echo "WARNING: release published, but Discord announcement failed. Retry the notification manually." >&2
+fi

@@ -86,6 +86,9 @@ SECTION=$(git show FETCH_HEAD:CHANGELOG.md 2>/dev/null | awk -v t="$RELEASE_TAG"
 
 $SECTION"
 echo "$NOTES" > notes.md
+# Ensure published release notes are English. English-only notes pass through unchanged.
+python3 system/dist/scripts/translate_release_notes.py --input notes.md --output notes.en.md
+mv notes.en.md notes.md
 
 glab release create "$RELEASE_TAG" \
   --name "Hibiscus system images $RELEASE_TAG" \
@@ -93,3 +96,11 @@ glab release create "$RELEASE_TAG" \
   --ref "$REF_SHA" \
   --use-package-registry \
   "$PWD/release-assets"/*
+# The mirrored release now exists in GitLab; announce it after successful publication.
+if ! python3 system/dist/scripts/notify_discord_release.py \
+  --tag "$RELEASE_TAG" \
+  --name "Hibiscus system images $RELEASE_TAG" \
+  --release-url "$CI_PROJECT_URL/-/releases/$RELEASE_TAG" \
+  --notes-file notes.md; then
+  echo "WARNING: release published, but Discord announcement failed. Retry the notification manually." >&2
+fi

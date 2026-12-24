@@ -94,7 +94,7 @@ echo "$NOTES" > notes.md
   done
 } >> notes.md
 # Ensure published release notes are English. English-only notes pass through unchanged.
-python3 system/dist/scripts/translate_release_notes.py --input notes.md --output notes.en.md
+bash system/dist/scripts/prepare-release-notes.sh "$TAG" notes.md notes.en.md
 mv notes.en.md notes.md
 
 # Uploads go to the package registry before the release exists - glab

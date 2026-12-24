@@ -95,20 +95,30 @@ final class CvLink implements CtrlService {
     private volatile long lastBeatMs;
     // the station bond-table seed only needs to go out once per bind
     private volatile boolean seedTried;
+    // per-bind channel bootstrap states. NOT_STARTED/PENDING are non-terminal;
+    // the first-up pair/seed action is queued while PENDING and runs exactly
+    // once at the terminal outcome, preserving baseline behavior on skip or
+    // failure. VERIFIED requires Binder rc==0 plus read-only file/content
+    // verification; it is never inferred from the Binder return code alone.
+    private static final int PROVISION_NOT_STARTED = 0;
+    private static final int PROVISION_PENDING = 1;
+    private static final int PROVISION_CALL_RETURNED_SUCCESS = 2;
+    private static final int PROVISION_FAILED = 3;
+    private static final int PROVISION_SKIPPED = 4;
+    private static final int PROVISION_NOT_NEEDED = 5;
+    private static final int PROVISION_VERIFIED = 6;
     // per-bind channel bootstrap: generation invalidates stale work/retries,
-    // provisionDone makes the outcome terminal per bind, provisionOk gates the
-    // existing first-up pair/seed action on a real channel state
+    // provisionState becomes terminal once a bind's bootstrap outcome is known
     private final Object provisionLock = new Object();
     private volatile int bindGeneration;
-    private volatile boolean provisionDone;
-    private volatile boolean provisionOk;
+    private volatile int provisionState = PROVISION_NOT_STARTED;
     private int provisionAttempts;       // guarded by provisionLock
     private boolean provisionInFlight;   // guarded by provisionLock
     private long provisionNextAttemptMs; // guarded by provisionLock
     private int provisionRetryToken;     // guarded by provisionLock
     private int provisionRetrySeq;       // guarded by provisionLock
     // first-up actions from pushes that arrived while bootstrap was pending;
-    // drained once provisioning succeeds, or dropped on terminal failure
+    // always drained once at the terminal outcome (success, skip, or failure)
     private final List<Runnable> provisionPendingActions =
             new ArrayList<Runnable>();
     private volatile int callbackUid = -1;
@@ -155,8 +165,7 @@ final class CvLink implements CtrlService {
                 seedTried = false;
                 synchronized (provisionLock) {
                     provisionAttempts = 0;
-                    provisionDone = false;
-                    provisionOk = false;
+                    provisionState = PROVISION_NOT_STARTED;
                     provisionInFlight = false;
                     provisionNextAttemptMs = 0L;
                     provisionRetryToken = 0;
@@ -401,20 +410,20 @@ final class CvLink implements CtrlService {
     // Restore the two channel files through the service's own AIDL setter
     // when they are missing. Runs once per bind on the first callback push,
     // on the existing worker, before pairing/whitelist/active tracking.
-    // Stage 1 is fail-closed: firstUpAction runs only after channels are
-    // confirmed present or transaction 71 returned 0, never after a skipped
-    // or failed bootstrap (stricter than R4's baseline-preserving fallback).
+    // Provisioning state is tracked separately from the first-up action:
+    // pairNow()/seedWhitelist() always run exactly once on the terminal
+    // outcome (including skip/failure) to preserve baseline behavior, but
+    // only a read-only post-call file check can produce VERIFIED.
     private void bootstrapChannelsThen(final int gen,
             final Runnable firstUpAction) {
         if (!stillBoundGen(gen)) return;
-        final boolean done;
-        final boolean ok;
+        final boolean terminal;
         synchronized (provisionLock) {
             if (gen != bindGeneration) return;
-            if (provisionDone) {
-                done = true;
-                ok = provisionOk;
+            if (isProvisionTerminal(provisionState)) {
+                terminal = true;
             } else {
+                terminal = false;
                 if (firstUpAction != null)
                     provisionPendingActions.add(firstUpAction);
                 if (provisionInFlight) return;
@@ -422,7 +431,7 @@ final class CvLink implements CtrlService {
                 if (now < provisionNextAttemptMs) {
                     // a duplicate push/wake during the retry delay must not
                     // collapse the spacing or start a second pipeline; its
-                    // action (if any) stays queued for a successful outcome
+                    // action (if any) stays queued for the terminal outcome
                     scheduleRetryLocked(gen, provisionNextAttemptMs - now);
                     return;
                 }
@@ -431,22 +440,29 @@ final class CvLink implements CtrlService {
                 provisionRetryToken = 0;
                 provisionNextAttemptMs = 0L;
                 provisionInFlight = true;
-                done = false;
-                ok = false;
+                provisionState = PROVISION_PENDING;
             }
         }
-        if (done) {
+        if (terminal) {
             // a later thread wake on the same bind must not call the setter
             // again, but does keep the existing first-up action semantics
-            if (ok && firstUpAction != null) firstUpAction.run();
+            if (firstUpAction != null) firstUpAction.run();
             return;
         }
         attemptChannelBootstrap(gen);
     }
 
+    private static boolean isProvisionTerminal(int state) {
+        return state == PROVISION_NOT_NEEDED
+                || state == PROVISION_CALL_RETURNED_SUCCESS
+                || state == PROVISION_FAILED
+                || state == PROVISION_SKIPPED
+                || state == PROVISION_VERIFIED;
+    }
+
     // caller holds provisionLock
     private void scheduleRetryLocked(final int gen, final long delayMs) {
-        if (gen != bindGeneration || provisionDone
+        if (gen != bindGeneration || isProvisionTerminal(provisionState)
                 || provisionRetryToken != 0) return;
         final int token = ++provisionRetrySeq;
         provisionRetryToken = token;
@@ -454,7 +470,8 @@ final class CvLink implements CtrlService {
             @Override public void run() {
                 boolean ready = false;
                 synchronized (provisionLock) {
-                    if (gen != bindGeneration || provisionDone
+                    if (gen != bindGeneration
+                            || isProvisionTerminal(provisionState)
                             || token != provisionRetryToken) return;
                     provisionRetryToken = 0;
                     long now = android.os.SystemClock.uptimeMillis();
@@ -468,6 +485,7 @@ final class CvLink implements CtrlService {
                     if (provisionInFlight || !stillBoundGen(gen)) return;
                     provisionNextAttemptMs = 0L;
                     provisionInFlight = true;
+                    provisionState = PROVISION_PENDING;
                     ready = true;
                 }
                 if (ready) attemptChannelBootstrap(gen);
@@ -481,38 +499,37 @@ final class CvLink implements CtrlService {
             return;
         }
         if (channelsPresent()) {
-            List<Runnable> actions = completeProvision(gen, true);
-            if (actions == null) return;
-            Log.i(TAG, "channel files already present");
-            runActions(actions);
+            finishProvision(gen, PROVISION_NOT_NEEDED,
+                    "channel files already present; provisioning not needed",
+                    false);
             return;
         }
         final ChannelProbe left = probeChannel(CH_LEFT_FILE);
         final ChannelProbe right = probeChannel(CH_RIGHT_FILE);
         if (left.state == CH_INACCESSIBLE
                 || right.state == CH_INACCESSIBLE) {
-            completeProvision(gen, false);
-            Log.w(TAG, "channel files inaccessible; skip channel provisioning");
+            finishProvision(gen, PROVISION_SKIPPED,
+                    "channel files inaccessible; skip channel provisioning",
+                    true);
             return;
         }
         if (left.state == CH_NOT_REGULAR
                 || right.state == CH_NOT_REGULAR) {
-            completeProvision(gen, false);
-            Log.w(TAG, "channel paths not regular files; skip channel provisioning");
+            finishProvision(gen, PROVISION_SKIPPED,
+                    "channel paths not regular files; skip channel provisioning",
+                    true);
             return;
         }
         if (left.state == CH_REGULAR && right.state == CH_REGULAR) {
-            List<Runnable> actions = completeProvision(gen, true);
-            if (actions == null) return;
-            Log.i(TAG, "channel files already present");
-            runActions(actions);
+            finishProvision(gen, PROVISION_NOT_NEEDED,
+                    "channel files already present; provisioning not needed",
+                    false);
             return;
         }
         final IBinder bindToken = svc;
         String blocked = provisioningBlocker(gen, bindToken, left, right);
         if (blocked != null) {
-            completeProvision(gen, false);
-            Log.w(TAG, blocked);
+            finishProvision(gen, PROVISION_SKIPPED, blocked, true);
             return;
         }
         if (!stillBound(gen, bindToken)) {
@@ -533,43 +550,51 @@ final class CvLink implements CtrlService {
             return;
         }
         if (rc == 0) {
-            List<Runnable> actions = completeProvision(gen, true);
-            if (actions == null) return;
-            Log.i(TAG, "channel provisioning ok");
-            runActions(actions);
+            // Binder rc==0 does not prove the native fopen/fwrite/fclose
+            // succeeded (their return values are unchecked). Read the two
+            // files back read-only before calling channels provisioned; any
+            // failure or unavailability remains CALL_RETURNED_SUCCESS only.
+            String unverified = verifyProvisionedChannels();
+            if (unverified == null) {
+                finishProvision(gen, PROVISION_VERIFIED,
+                        "channel provisioning ok (verified left=0x01 right=0x02)",
+                        false);
+            } else {
+                finishProvision(gen, PROVISION_CALL_RETURNED_SUCCESS,
+                        "channel provisioning binder rc=0 but files not verified: "
+                                + unverified,
+                        true);
+            }
             return;
         }
         boolean retry = false;
-        int attempts;
+        int attempts = 0;
         synchronized (provisionLock) {
-            if (gen != bindGeneration || provisionDone) return;
+            if (gen != bindGeneration
+                    || isProvisionTerminal(provisionState)) return;
             if (!stillBound(gen, bindToken)) {
                 releaseProvisionInFlightLocked(gen);
                 return;
             }
             ++provisionAttempts;
             attempts = provisionAttempts;
-            provisionInFlight = false;
             if (rc == -1 && attempts < PROVISION_MAX_ATTEMPTS) {
+                provisionInFlight = false;
                 provisionNextAttemptMs = android.os.SystemClock.uptimeMillis()
                         + PROVISION_RETRY_MS;
                 provisionRetryToken = 0;
+                provisionState = PROVISION_PENDING;
                 scheduleRetryLocked(gen, PROVISION_RETRY_MS);
                 retry = true;
-            } else {
-                provisionDone = true;
-                provisionOk = false;
-                provisionNextAttemptMs = 0L;
-                provisionRetryToken = 0;
-                provisionPendingActions.clear();
             }
         }
         if (retry) {
             Log.w(TAG, "channel provisioning retry rc=-1 attempt=" + attempts);
             return;
         }
-        Log.w(TAG, "channel provisioning failed rc=" + rc
-                + " attempts=" + attempts);
+        finishProvision(gen, PROVISION_FAILED,
+                "channel provisioning failed rc=" + rc + " attempts=" + attempts,
+                true);
     }
 
     private static void runActions(List<Runnable> actions) {
@@ -584,20 +609,30 @@ final class CvLink implements CtrlService {
         return stillBoundGen(gen) && bindToken != null && svc == bindToken;
     }
 
-    // returns the queued first-up actions on success (possibly empty), or
-    // null when stale/failed; failed bootstraps drop actions (fail-closed)
-    private List<Runnable> completeProvision(int gen, boolean ok) {
+    // Record a terminal provisioning state, log it, and drain the queued
+    // first-up actions exactly once. Every terminal outcome (including skip
+    // and failure) preserves baseline pair/seed behavior; only the state
+    // field distinguishes NDI provisioning success from fallback.
+    private void finishProvision(int gen, int terminalState, String message,
+            boolean warning) {
+        List<Runnable> actions = completeProvision(gen, terminalState);
+        if (actions == null) return;
+        if (warning) Log.w(TAG, message);
+        else Log.i(TAG, message);
+        runActions(actions);
+    }
+
+    // returns queued first-up actions on a non-stale terminal outcome
+    // (possibly empty), or null when the bind changed and the outcome is stale
+    private List<Runnable> completeProvision(final int gen,
+            final int terminalState) {
+        if (!isProvisionTerminal(terminalState)) return null;
         synchronized (provisionLock) {
             if (gen != bindGeneration) return null;
-            provisionDone = true;
-            provisionOk = ok;
+            provisionState = terminalState;
             provisionInFlight = false;
             provisionNextAttemptMs = 0L;
             provisionRetryToken = 0;
-            if (!ok) {
-                provisionPendingActions.clear();
-                return null;
-            }
             List<Runnable> actions =
                     new ArrayList<Runnable>(provisionPendingActions);
             provisionPendingActions.clear();
@@ -732,6 +767,70 @@ final class CvLink implements CtrlService {
     private boolean channelsPresent() {
         return probeChannel(CH_LEFT_FILE).state == CH_REGULAR
                 && probeChannel(CH_RIGHT_FILE).state == CH_REGULAR;
+    }
+
+    // Read-only post-call verification. Native setAllControllerChannel returns
+    // 0 on its success path without checking fopen/fwrite/fclose results, so
+    // only these checks may promote a Binder success to PROVISION_VERIFIED.
+    // Returns null when both files match the accepted canonical state, or the
+    // first mismatch/unavailability reason. Never writes, creates, chmods, or
+    // repairs anything; any check failure leaves the outcome unverified.
+    private static String verifyProvisionedChannels() {
+        String leftErr = verifyChannelFile(CH_LEFT_FILE, CH_LEFT);
+        if (leftErr != null) return "left " + leftErr;
+        String rightErr = verifyChannelFile(CH_RIGHT_FILE, CH_RIGHT);
+        if (rightErr != null) return "right " + rightErr;
+        return null;
+    }
+
+    private static String verifyChannelFile(String path, int expected) {
+        final StructStat before;
+        try {
+            before = Os.lstat(path);
+        } catch (ErrnoException e) {
+            return "lstat errno=" + e.errno;
+        } catch (Throwable t) {
+            return "lstat failed";
+        }
+        if (before == null || !OsConstants.S_ISREG(before.st_mode))
+            return "not a regular file";
+        if (before.st_uid != Process.SYSTEM_UID
+                || before.st_gid != Process.SYSTEM_UID)
+            return "owner mismatch uid=" + before.st_uid
+                    + " gid=" + before.st_gid;
+        if ((before.st_mode & 0777) != 0600)
+            return "mode mismatch 0"
+                    + Integer.toOctalString(before.st_mode & 0777);
+        if (before.st_size != 1L)
+            return "size=" + before.st_size;
+        java.io.FileDescriptor fd = null;
+        try {
+            fd = Os.open(path, OsConstants.O_RDONLY
+                    | OsConstants.O_NOFOLLOW | OsConstants.O_CLOEXEC, 0);
+            StructStat after = Os.fstat(fd);
+            if (after == null || !OsConstants.S_ISREG(after.st_mode))
+                return "fstat not a regular file";
+            if (after.st_uid != before.st_uid || after.st_gid != before.st_gid
+                    || (after.st_mode & 0777) != 0600
+                    || after.st_size != 1L)
+                return "metadata changed during check";
+            byte[] buf = new byte[2];
+            int n = Os.read(fd, buf, 0, buf.length);
+            if (n != 1) return "read length=" + n;
+            int got = buf[0] & 0xFF;
+            if (got != expected)
+                return "content 0x" + Integer.toHexString(got)
+                        + " expected 0x" + Integer.toHexString(expected);
+            return null;
+        } catch (ErrnoException e) {
+            return "open/read errno=" + e.errno;
+        } catch (Throwable t) {
+            return "open/read failed";
+        } finally {
+            if (fd != null) {
+                try { Os.close(fd); } catch (Throwable ignored) {}
+            }
+        }
     }
 
     private static ChannelProbe probeChannel(String path) {

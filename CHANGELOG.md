@@ -11,6 +11,7 @@ linked line per MR no matter how many commits it carried.
 - [Fix Pico Neo 2 CVService thread-priority and affinity wrappers](https://gitlab.com/neosalsa/HibiscusXR/-/merge_requests/280) (!280)
 - [Add automated HibiscusXR release announcements](https://gitlab.com/neosalsa/HibiscusXR/-/merge_requests/282) (!282)
 - [Add Pico Neo 2 hand tracking](https://gitlab.com/neosalsa/HibiscusXR/-/merge_requests/281) (!281)
+- [Restore NDI controller channel provisioning in CvLink](https://gitlab.com/neosalsa/HibiscusXR/-/merge_requests/283) (!283)
 
 ## [alpha-v2026.11.20-r31] - 2026-11-20
 - [dash: 自更新 goldens](https://gitlab.com/neosalsa/HibiscusXR/-/merge_requests/226) (!226)

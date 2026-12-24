@@ -4,13 +4,24 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Parcel;
 import android.os.PowerManager;
+import android.os.Process;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import android.system.StructStat;
+import android.system.StructStatVfs;
 import android.util.Log;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /*
  * Controller link over the image's CV controller service: two tracked
@@ -40,7 +51,17 @@ final class CvLink implements CtrlService {
             TR_UNBIND = 19,
             TR_INTERRUPT_PAIR = 28, TR_DEV_BLE_MAC = 39,
             TR_USB_PAIR = 43, TR_CV2_CONN = 45, TR_START_PAIR = 50,
-            TR_STOP_PAIR = 51, TR_SET_UNITY = 54, TR_CHARGING = 62;
+            TR_STOP_PAIR = 51, TR_SET_UNITY = 54, TR_CHARGING = 62,
+            TR_SET_ALL_CHANNEL = 71;
+    private static final int CH_LEFT = 0x01, CH_RIGHT = 0x02;
+    private static final String NDI_DIR = "/persist/ndi";
+    private static final String CH_LEFT_FILE = "/persist/ndi/left";
+    private static final String CH_RIGHT_FILE = "/persist/ndi/right";
+    private static final String SELINUX_ENFORCE = "/sys/fs/selinux/enforce";
+    private static final int PROVISION_MAX_ATTEMPTS = 3;
+    private static final long PROVISION_RETRY_MS = 500;
+    private static final int CH_MISSING = 0, CH_REGULAR = 1,
+            CH_INACCESSIBLE = 2, CH_NOT_REGULAR = 3;
     private static final int CB_CONNECT_STATUS = 1, CB_THREAD_STARTED = 4,
             CB_UNBIND = 7, CB_STATUS = 8;
     private static final int BATTERY_INDEX = 8;
@@ -74,6 +95,23 @@ final class CvLink implements CtrlService {
     private volatile long lastBeatMs;
     // the station bond-table seed only needs to go out once per bind
     private volatile boolean seedTried;
+    // per-bind channel bootstrap: generation invalidates stale work/retries,
+    // provisionDone makes the outcome terminal per bind, provisionOk gates the
+    // existing first-up pair/seed action on a real channel state
+    private final Object provisionLock = new Object();
+    private volatile int bindGeneration;
+    private volatile boolean provisionDone;
+    private volatile boolean provisionOk;
+    private int provisionAttempts;       // guarded by provisionLock
+    private boolean provisionInFlight;   // guarded by provisionLock
+    private long provisionNextAttemptMs; // guarded by provisionLock
+    private int provisionRetryToken;     // guarded by provisionLock
+    private int provisionRetrySeq;       // guarded by provisionLock
+    // first-up actions from pushes that arrived while bootstrap was pending;
+    // drained once provisioning succeeds, or dropped on terminal failure
+    private final List<Runnable> provisionPendingActions =
+            new ArrayList<Runnable>();
+    private volatile int callbackUid = -1;
 
     private CvLink(Context c) {
         ctx = c;
@@ -113,9 +151,20 @@ final class CvLink implements CtrlService {
         conn = new ServiceConnection() {
             @Override public void onServiceConnected(
                     ComponentName n, IBinder b) {
-                svc = b;
                 threadUp = false;
                 seedTried = false;
+                synchronized (provisionLock) {
+                    provisionAttempts = 0;
+                    provisionDone = false;
+                    provisionOk = false;
+                    provisionInFlight = false;
+                    provisionNextAttemptMs = 0L;
+                    provisionRetryToken = 0;
+                    provisionPendingActions.clear();
+                    callbackUid = -1;
+                    ++bindGeneration;
+                }
+                svc = b;
                 emit(CtrlService.EV_BOUND, 0, 0);
                 final IBinder bound = b;
                 work.post(new Runnable() {
@@ -232,12 +281,19 @@ final class CvLink implements CtrlService {
     // the request themselves, they pass int args here so the token always
     // lands at offset 0 where the service's enforceInterface reads it
     private Parcel transact(int code, int... args) {
+        return transactOn(svc, code, args);
+    }
+
+    // Bootstrap pins the IBinder it validated so a reconnect racing the
+    // synchronous call cannot redirect transaction 71 to the next bind.
+    private Parcel transactOn(IBinder target, int code, int... args) {
+        if (target == null) return null;
         Parcel in = Parcel.obtain();
         in.writeInterfaceToken(IFACE);
         for (int a : args) in.writeInt(a);
         Parcel out = Parcel.obtain();
         try {
-            if (!svc.transact(code, in, out, 0)) {
+            if (!target.transact(code, in, out, 0)) {
                 out.recycle();
                 return null;
             }
@@ -274,6 +330,7 @@ final class CvLink implements CtrlService {
                 Parcel reply, int flags) {
             try { data.enforceInterface(CB_IFACE); }
             catch (Throwable t) { return false; }
+            callbackUid = android.os.Binder.getCallingUid();
             int a = 0, b = 0;
             try {
                 if (code == CB_CONNECT_STATUS) {
@@ -313,17 +370,392 @@ final class CvLink implements CtrlService {
         if (threadUp) return;
         threadUp = true;
         emit(CtrlService.EV_READY, 0, 0);
-        if (wantPair && svc != null)
-            work.post(new Runnable() {
-                @Override public void run() { pairNow(); }
-            });
-        else if (!seedTried) {
-            seedTried = true;
-            work.post(new Runnable() {
-                @Override public void run() { seedWhitelist(); }
-            });
-        }
+        // select the existing first-up action once, then serialize it behind
+        // the one-shot channel bootstrap on the vrhud.cvlink worker
+        final boolean firstPair = (wantPair && svc != null);
+        final boolean doSeed = (!firstPair && !seedTried);
+        if (doSeed) seedTried = true;
+        final int gen = bindGeneration;
+        final IBinder firstUpBind = svc;
+        work.post(new Runnable() {
+            @Override public void run() {
+                bootstrapChannelsThen(gen, new Runnable() {
+                    @Override public void run() {
+                        // a reconnect/cancel during bootstrap or retry wins:
+                        // never drive the next binder with the old action
+                        if (gen != bindGeneration || !threadUp || svc == null
+                                || svc != firstUpBind) return;
+                        if (firstPair) {
+                            // respect a pair cancel during the bootstrap/retry
+                            if (wantPair) pairNow();
+                        } else if (doSeed) {
+                            seedWhitelist();
+                        }
+                    }
+                });
+            }
+        });
         if (listener != null) listener.onChange();
+    }
+
+    // Restore the two channel files through the service's own AIDL setter
+    // when they are missing. Runs once per bind on the first callback push,
+    // on the existing worker, before pairing/whitelist/active tracking.
+    // Stage 1 is fail-closed: firstUpAction runs only after channels are
+    // confirmed present or transaction 71 returned 0, never after a skipped
+    // or failed bootstrap (stricter than R4's baseline-preserving fallback).
+    private void bootstrapChannelsThen(final int gen,
+            final Runnable firstUpAction) {
+        if (!stillBoundGen(gen)) return;
+        final boolean done;
+        final boolean ok;
+        synchronized (provisionLock) {
+            if (gen != bindGeneration) return;
+            if (provisionDone) {
+                done = true;
+                ok = provisionOk;
+            } else {
+                if (firstUpAction != null)
+                    provisionPendingActions.add(firstUpAction);
+                if (provisionInFlight) return;
+                long now = android.os.SystemClock.uptimeMillis();
+                if (now < provisionNextAttemptMs) {
+                    // a duplicate push/wake during the retry delay must not
+                    // collapse the spacing or start a second pipeline; its
+                    // action (if any) stays queued for a successful outcome
+                    scheduleRetryLocked(gen, provisionNextAttemptMs - now);
+                    return;
+                }
+                // consume any pending retry token; this invocation owns the
+                // next attempt (a push can arrive just after the due time)
+                provisionRetryToken = 0;
+                provisionNextAttemptMs = 0L;
+                provisionInFlight = true;
+                done = false;
+                ok = false;
+            }
+        }
+        if (done) {
+            // a later thread wake on the same bind must not call the setter
+            // again, but does keep the existing first-up action semantics
+            if (ok && firstUpAction != null) firstUpAction.run();
+            return;
+        }
+        attemptChannelBootstrap(gen);
+    }
+
+    // caller holds provisionLock
+    private void scheduleRetryLocked(final int gen, final long delayMs) {
+        if (gen != bindGeneration || provisionDone
+                || provisionRetryToken != 0) return;
+        final int token = ++provisionRetrySeq;
+        provisionRetryToken = token;
+        work.postDelayed(new Runnable() {
+            @Override public void run() {
+                boolean ready = false;
+                synchronized (provisionLock) {
+                    if (gen != bindGeneration || provisionDone
+                            || token != provisionRetryToken) return;
+                    provisionRetryToken = 0;
+                    long now = android.os.SystemClock.uptimeMillis();
+                    if (now < provisionNextAttemptMs) {
+                        scheduleRetryLocked(gen,
+                                provisionNextAttemptMs - now);
+                        return;
+                    }
+                    // if the worker/thread went down, leave the pending
+                    // action and next-attempt time for the next push to resume
+                    if (provisionInFlight || !stillBoundGen(gen)) return;
+                    provisionNextAttemptMs = 0L;
+                    provisionInFlight = true;
+                    ready = true;
+                }
+                if (ready) attemptChannelBootstrap(gen);
+            }
+        }, Math.max(0L, delayMs));
+    }
+
+    private void attemptChannelBootstrap(final int gen) {
+        if (!stillBoundGen(gen)) {
+            releaseProvisionInFlight(gen);
+            return;
+        }
+        if (channelsPresent()) {
+            List<Runnable> actions = completeProvision(gen, true);
+            if (actions == null) return;
+            Log.i(TAG, "channel files already present");
+            runActions(actions);
+            return;
+        }
+        final ChannelProbe left = probeChannel(CH_LEFT_FILE);
+        final ChannelProbe right = probeChannel(CH_RIGHT_FILE);
+        if (left.state == CH_INACCESSIBLE
+                || right.state == CH_INACCESSIBLE) {
+            completeProvision(gen, false);
+            Log.w(TAG, "channel files inaccessible; skip channel provisioning");
+            return;
+        }
+        if (left.state == CH_NOT_REGULAR
+                || right.state == CH_NOT_REGULAR) {
+            completeProvision(gen, false);
+            Log.w(TAG, "channel paths not regular files; skip channel provisioning");
+            return;
+        }
+        if (left.state == CH_REGULAR && right.state == CH_REGULAR) {
+            List<Runnable> actions = completeProvision(gen, true);
+            if (actions == null) return;
+            Log.i(TAG, "channel files already present");
+            runActions(actions);
+            return;
+        }
+        final IBinder bindToken = svc;
+        String blocked = provisioningBlocker(gen, bindToken, left, right);
+        if (blocked != null) {
+            completeProvision(gen, false);
+            Log.w(TAG, blocked);
+            return;
+        }
+        if (!stillBound(gen, bindToken)) {
+            releaseProvisionInFlight(gen);
+            return;
+        }
+        Parcel r = transactOn(bindToken, TR_SET_ALL_CHANNEL, CH_LEFT, CH_RIGHT);
+        int rc = Integer.MIN_VALUE;
+        if (r != null) {
+            try { rc = r.readInt(); } catch (Throwable ignored) {}
+            r.recycle();
+        }
+        // transact() is synchronous (including ResetTrack) and can block for
+        // ~100ms: discard its result if a disconnect/reconnect won meanwhile
+        if (!stillBound(gen, bindToken)) {
+            releaseProvisionInFlight(gen);
+            Log.w(TAG, "channel provisioning stale after binder call");
+            return;
+        }
+        if (rc == 0) {
+            List<Runnable> actions = completeProvision(gen, true);
+            if (actions == null) return;
+            Log.i(TAG, "channel provisioning ok");
+            runActions(actions);
+            return;
+        }
+        boolean retry = false;
+        int attempts;
+        synchronized (provisionLock) {
+            if (gen != bindGeneration || provisionDone) return;
+            if (!stillBound(gen, bindToken)) {
+                releaseProvisionInFlightLocked(gen);
+                return;
+            }
+            ++provisionAttempts;
+            attempts = provisionAttempts;
+            provisionInFlight = false;
+            if (rc == -1 && attempts < PROVISION_MAX_ATTEMPTS) {
+                provisionNextAttemptMs = android.os.SystemClock.uptimeMillis()
+                        + PROVISION_RETRY_MS;
+                provisionRetryToken = 0;
+                scheduleRetryLocked(gen, PROVISION_RETRY_MS);
+                retry = true;
+            } else {
+                provisionDone = true;
+                provisionOk = false;
+                provisionNextAttemptMs = 0L;
+                provisionRetryToken = 0;
+                provisionPendingActions.clear();
+            }
+        }
+        if (retry) {
+            Log.w(TAG, "channel provisioning retry rc=-1 attempt=" + attempts);
+            return;
+        }
+        Log.w(TAG, "channel provisioning failed rc=" + rc
+                + " attempts=" + attempts);
+    }
+
+    private static void runActions(List<Runnable> actions) {
+        for (Runnable action : actions) action.run();
+    }
+
+    private boolean stillBoundGen(int gen) {
+        return threadUp && svc != null && gen == bindGeneration;
+    }
+
+    private boolean stillBound(int gen, IBinder bindToken) {
+        return stillBoundGen(gen) && bindToken != null && svc == bindToken;
+    }
+
+    // returns the queued first-up actions on success (possibly empty), or
+    // null when stale/failed; failed bootstraps drop actions (fail-closed)
+    private List<Runnable> completeProvision(int gen, boolean ok) {
+        synchronized (provisionLock) {
+            if (gen != bindGeneration) return null;
+            provisionDone = true;
+            provisionOk = ok;
+            provisionInFlight = false;
+            provisionNextAttemptMs = 0L;
+            provisionRetryToken = 0;
+            if (!ok) {
+                provisionPendingActions.clear();
+                return null;
+            }
+            List<Runnable> actions =
+                    new ArrayList<Runnable>(provisionPendingActions);
+            provisionPendingActions.clear();
+            return actions;
+        }
+    }
+
+    private void releaseProvisionInFlight(int gen) {
+        synchronized (provisionLock) {
+            releaseProvisionInFlightLocked(gen);
+        }
+    }
+
+    // caller holds provisionLock
+    private void releaseProvisionInFlightLocked(int gen) {
+        if (gen != bindGeneration) return;
+        provisionInFlight = false;
+        provisionNextAttemptMs = 0L;
+        provisionRetryToken = 0;
+    }
+
+    // Read-only metadata checks before invoking the native setter. The native
+    // path does not null-check fopen(), so every precondition is fail-closed:
+    // missing/inaccessible files are distinguished, permissions are inspected
+    // but never changed, and the setter only runs when the bound service can
+    // actually create/rewrite the files.
+    private String provisioningBlocker(final int gen,
+            final IBinder bindToken, final ChannelProbe left,
+            final ChannelProbe right) {
+        if (!stillBound(gen, bindToken))
+            return "bind changed before provisioning; skip channel provisioning";
+        try {
+            if (!bindToken.isBinderAlive() || !bindToken.pingBinder())
+                return "binder not ready; skip channel provisioning";
+        } catch (Throwable t) {
+            return "binder readiness check failed; skip channel provisioning";
+        }
+        final int svcUid;
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            ApplicationInfo ai = pm.getApplicationInfo(PKG, 0);
+            Intent probe = new Intent(ACTION);
+            probe.setPackage(PKG);
+            if (ai == null || pm.resolveService(probe, 0) == null)
+                return "cvservice identity unresolved; skip channel provisioning";
+            svcUid = ai.uid;
+            if (svcUid != Process.SYSTEM_UID || Process.myUid() != svcUid)
+                return "cvservice uid mismatch; skip channel provisioning";
+            if (callbackUid != svcUid)
+                return "callback uid mismatch; skip channel provisioning";
+        } catch (Throwable t) {
+            return "cvservice identity check failed; skip channel provisioning";
+        }
+        String enforce = readSelinuxEnforce();
+        if (!"0".equals(enforce))
+            return "selinux access not verified (enforce=" + enforce
+                    + "); skip channel provisioning";
+        final StructStat dir;
+        try {
+            dir = Os.lstat(NDI_DIR);
+        } catch (ErrnoException e) {
+            if (e.errno == OsConstants.ENOENT)
+                return "ndi dir missing; skip channel provisioning";
+            return "ndi dir inaccessible errno=" + e.errno
+                    + "; skip channel provisioning";
+        } catch (Throwable t) {
+            return "ndi dir inaccessible; skip channel provisioning";
+        }
+        if (dir == null || !OsConstants.S_ISDIR(dir.st_mode))
+            return "ndi path not directory; skip channel provisioning";
+        if (dir.st_uid != svcUid || dir.st_gid != svcUid)
+            return "ndi dir ownership mismatch; skip channel provisioning";
+        int need = OsConstants.S_IWUSR | OsConstants.S_IXUSR;
+        if ((dir.st_mode & need) != need)
+            return "ndi dir not writable by cvservice; skip channel provisioning";
+        try {
+            StructStatVfs vfs = Os.statvfs(NDI_DIR);
+            if (vfs == null || (vfs.f_flag & OsConstants.ST_RDONLY) != 0)
+                return "ndi dir mount read-only; skip channel provisioning";
+            if (!Os.access(NDI_DIR, OsConstants.W_OK | OsConstants.X_OK))
+                return "ndi dir access denied; skip channel provisioning";
+        } catch (Throwable t) {
+            return "ndi dir access check failed; skip channel provisioning";
+        }
+        if (left.state == CH_REGULAR
+                && !fileWritableBy(left.stat, svcUid))
+            return "left channel file not writable by cvservice; skip channel provisioning";
+        if (right.state == CH_REGULAR
+                && !fileWritableBy(right.stat, svcUid))
+            return "right channel file not writable by cvservice; skip channel provisioning";
+        try {
+            if (left.state == CH_REGULAR
+                    && !Os.access(CH_LEFT_FILE, OsConstants.W_OK))
+                return "left channel file access denied; skip channel provisioning";
+            if (right.state == CH_REGULAR
+                    && !Os.access(CH_RIGHT_FILE, OsConstants.W_OK))
+                return "right channel file access denied; skip channel provisioning";
+        } catch (Throwable t) {
+            return "channel file access check failed; skip channel provisioning";
+        }
+        if (!stillBound(gen, bindToken))
+            return "bind changed before setter; skip channel provisioning";
+        return null;
+    }
+
+    private static boolean fileWritableBy(StructStat st, int svcUid) {
+        return st != null && st.st_uid == svcUid
+                && (st.st_mode & OsConstants.S_IWUSR) != 0;
+    }
+
+    private static String readSelinuxEnforce() {
+        java.io.FileDescriptor fd = null;
+        try {
+            fd = Os.open(SELINUX_ENFORCE, OsConstants.O_RDONLY, 0);
+            byte[] buf = new byte[16];
+            int n = Os.read(fd, buf, 0, buf.length);
+            if (n <= 0) return null;
+            int len = 0;
+            while (len < n && buf[len] != '\n' && buf[len] != '\r') ++len;
+            while (len > 0
+                    && (buf[len - 1] == ' ' || buf[len - 1] == '\t')) --len;
+            return new String(buf, 0, len, "US-ASCII");
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (fd != null) {
+                try { Os.close(fd); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private boolean channelsPresent() {
+        return probeChannel(CH_LEFT_FILE).state == CH_REGULAR
+                && probeChannel(CH_RIGHT_FILE).state == CH_REGULAR;
+    }
+
+    private static ChannelProbe probeChannel(String path) {
+        try {
+            StructStat st = Os.lstat(path);
+            if (st != null && OsConstants.S_ISREG(st.st_mode))
+                return new ChannelProbe(CH_REGULAR, st);
+            return new ChannelProbe(CH_NOT_REGULAR, null);
+        } catch (ErrnoException e) {
+            if (e.errno == OsConstants.ENOENT)
+                return new ChannelProbe(CH_MISSING, null);
+            return new ChannelProbe(CH_INACCESSIBLE, null);
+        } catch (Throwable t) {
+            return new ChannelProbe(CH_INACCESSIBLE, null);
+        }
+    }
+
+    private static final class ChannelProbe {
+        final int state;
+        final StructStat stat;
+        ChannelProbe(int state, StructStat stat) {
+            this.state = state;
+            this.stat = stat;
+        }
     }
 
     // the station's bond table is RAM: a power-cycled station forgets
